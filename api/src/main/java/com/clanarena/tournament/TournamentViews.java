@@ -122,7 +122,11 @@ public class TournamentViews {
                 extra.add(g.homePlayerId);
                 extra.add(g.awayPlayerId);
             }
-            if (m.dispute != null) extra.add(m.dispute.by);
+            if (m.dispute != null) {
+                extra.add(m.dispute.by);
+                if (m.dispute.settledBy != null) extra.add(m.dispute.settledBy);
+            }
+            if (m.voided != null && m.voided.by != null) extra.add(m.voided.by);
         }
         return new Ctx(t, clan, entries.findByTournamentIdOrderBySeedAscCreatedAtAsc(t.id), extra);
     }
@@ -168,13 +172,17 @@ public class TournamentViews {
                 t.points, t.groups, t.walkoverScore, t.roundIntervalDays, hosts,
                 winner == null ? null : new Dto.EntryName(winner.id, winner.displayName),
                 runner == null ? null : new Dto.EntryName(runner.id, runner.displayName),
-                c.canManage, access.canSetRated(c.clan), mine == null ? null : entry(c, mine, false), t.createdAt);
+                c.canManage, access.canSetRated(c.clan), mine == null ? null : entry(c, mine, false), t.createdAt,
+                t.doubleRoundRobin);
     }
 
     private String inviteName(Tournament.Invite inv) {
         return switch (inv.type) {
             case "CLAN" -> clans.findById(inv.refId).map(x -> x.name).orElse("Unknown clan");
-            case "SUBTEAM" -> subteams.findById(inv.refId).map(x -> x.name).orElse("Unknown subteam");
+            // subteams can come from other clans, so name the clan too
+            case "SUBTEAM" -> subteams.findById(inv.refId)
+                    .map(x -> x.name + clans.findById(x.clanId).map(cl -> " (" + cl.name + ")").orElse(""))
+                    .orElse("Unknown subteam");
             default -> {
                 Dto.UserLite u = views.liteById(List.of(inv.refId)).get(inv.refId);
                 yield u == null ? "Unknown player" : u.displayName();
@@ -232,7 +240,9 @@ public class TournamentViews {
         Dto.MatchResultDto result = m.result == null ? null : new Dto.MatchResultDto(m.result.homeScore,
                 m.result.awayScore, m.result.winner, m.result.winnerEntryId, m.result.decidedBy, m.result.tieBreakNote,
                 m.result.homeGoals, m.result.awayGoals);
-        Dto.DisputeDto dispute = m.dispute == null ? null : new Dto.DisputeDto(c.user(m.dispute.by), m.dispute.reason, m.dispute.at);
+        Dto.DisputeDto dispute = m.dispute == null ? null : new Dto.DisputeDto(c.user(m.dispute.by), m.dispute.reason,
+                m.dispute.at, c.user(m.dispute.settledBy), m.dispute.settledAt, m.dispute.settlement, m.dispute.settlementNote);
+        Dto.VoidDto voided = m.voided == null ? null : new Dto.VoidDto(c.user(m.voided.by), m.voided.reason, m.voided.at);
 
         boolean ongoing = "ONGOING".equals(c.t.status);
         boolean bothSides = home != null && away != null;
@@ -245,9 +255,16 @@ public class TournamentViews {
         boolean canLineupAway = lineupOpen && managesAway && !(homeSubmitted && awaySubmitted);
         String uid = CurrentUser.idOrNull();
         boolean canDispute = m.hasResult() && !"BYE".equals(m.status) && "PENDING".equals(m.approval)
+                && (m.dispute == null || m.dispute.settledAt == null)
                 && (managesHome || managesAway) && uid != null && !uid.equals(m.recordedBy) && !CurrentUser.superAdmin();
-        boolean canApprove = CurrentUser.superAdmin() && m.hasResult() && !"BYE".equals(m.status) && !"APPROVED".equals(m.approval);
-        var perms = new Dto.MatchPermissions(canRecord, canEdit, canLineupHome, canLineupAway, canDispute, canApprove);
+        // the super admin approves pending results; a disputed one must first be settled by the host
+        boolean canApprove = CurrentUser.superAdmin() && m.hasResult() && !"BYE".equals(m.status) && "PENDING".equals(m.approval);
+        boolean canSettle = c.canManage && m.hasResult() && "DISPUTED".equals(m.approval);
+        boolean canVoid = c.canManage && ongoing && !"BYE".equals(m.status) && !"VOID".equals(m.status)
+                && (bothSides || !"KNOCKOUT".equals(m.stage));
+        boolean canSchedule = ongoing && scheduled && bothSides && (c.canManage || managesHome || managesAway);
+        var perms = new Dto.MatchPermissions(canRecord, canEdit, canLineupHome, canLineupAway, canDispute, canApprove,
+                canSettle, canVoid, canSchedule);
 
         Dto.Rosters rosters = null;
         if (bothSides && (canRecord || canEdit || canLineupHome || canLineupAway)) {
@@ -256,7 +273,7 @@ public class TournamentViews {
         return new Dto.MatchDto(m.id, m.tournamentId, m.stage, m.round, c.label(m), m.groupId, m.bracketSlot, m.leg,
                 ref(c, m.homeEntryId), ref(c, m.awayEntryId), m.deadline, m.status,
                 new Dto.LineupsDto(hl, al, homeSubmitted, awaySubmitted), games, result, m.approval, dispute,
-                m.recordedAt, m.versionValue(), perms, rosters);
+                m.recordedAt, m.versionValue(), perms, rosters, m.scheduledAt, voided);
     }
 
     private List<Dto.UserLite> rosterOf(Ctx c, Entry e) {

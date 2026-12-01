@@ -92,13 +92,16 @@ export const useNotifications = (unreadOnly: boolean, page: number, size = 20, e
     placeholderData: keepPreviousData,
   });
 
-export const useUnreadCount = (enabled: boolean) =>
+/**
+ * Unread badge count. Normally kept live by the notification stream (see notificationStream.ts);
+ * pass poll=true to fall back to checking every 45 s while the tab is visible.
+ */
+export const useUnreadCount = (enabled: boolean, poll = false) =>
   useQuery({
     queryKey: ['me', 'unread-count'],
     queryFn: () => api<{ unread: number }>('/me/notifications/unread-count'),
     enabled,
-    // polled every 45 s while the tab is visible (TanStack pauses interval refetch in background tabs)
-    refetchInterval: 45_000,
+    refetchInterval: poll ? 45_000 : false,
     refetchIntervalInBackground: false,
   });
 
@@ -336,6 +339,19 @@ export const useWalkoverAny = () =>
 export const useDispute = () =>
   useApiMutation((v: { matchId: ID; reason: string }) => api<Match>(`/matches/${v.matchId}/dispute`, { method: 'POST', body: { reason: v.reason } }));
 export const useApproveResult = () => useApiMutation((matchId: ID) => api<Match>(`/matches/${matchId}/approve`, { method: 'POST' }));
+/** Host keeps a disputed result; it goes back to the super admin for approval. */
+export const useSettleDispute = () =>
+  useApiMutation((v: { matchId: ID; version: number; note: string }) =>
+    api<Match>(`/matches/${v.matchId}/settle`, { method: 'POST', body: { version: v.version, note: v.note } }));
+export const useVoidMatch = () =>
+  useApiMutation((v: { matchId: ID; version: number; reason: string; advance?: Side | null }) =>
+    api<Match>(`/matches/${v.matchId}/void`, { method: 'POST', body: { version: v.version, reason: v.reason, advance: v.advance ?? null } }));
+export const useScheduleMatch = () =>
+  useApiMutation((v: { matchId: ID; version: number; scheduledAt: string | null }) =>
+    api<Match>(`/matches/${v.matchId}/schedule`, { method: 'PUT', body: { version: v.version, scheduledAt: v.scheduledAt } }));
+export const useRetireEntry = (tournamentId: ID) =>
+  useApiMutation((v: { entryId: ID; reason: string }) =>
+    api<void>(`/tournaments/${tournamentId}/entries/${v.entryId}/retire`, { method: 'POST', body: { reason: v.reason } }));
 
 // ---------- global leaderboards ----------
 
@@ -379,7 +395,7 @@ export const useSlugAvailable = (slug: string) =>
     enabled: slug.length >= 2,
     staleTime: 10_000,
   });
-export const useAdminResults = (approval: 'PENDING' | 'DISPUTED', page: number) =>
+export const useAdminResults = (approval: 'PENDING' | 'DISPUTED' | 'APPROVED', page: number) =>
   useQuery({
     queryKey: ['admin', 'results', approval, page],
     queryFn: () => api<Page<AdminResultRow>>('/admin/results', { query: { approval, page, size: 20 } }),

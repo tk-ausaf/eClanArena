@@ -3,8 +3,9 @@ package com.clanarena.results;
 import java.time.Instant;
 
 /**
- * Published whenever a match gets, changes or loses a result. Bracket advancement, standings, ratings,
- * tournament progress, leaderboards and notifications listen to it; the results code never calls them.
+ * Published whenever a match gets or changes a result. Bracket advancement and notifications listen to it.
+ * Standings, ratings, tournament progress and leaderboards count approved results only and listen to
+ * {@link MatchResultFinalized} instead.
  *
  * @param edit        true when an existing result changed (Elo replays from {@code replayFrom})
  * @param replayFrom  earliest playedAt affected

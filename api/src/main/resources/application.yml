@@ -36,11 +36,19 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  # Metrics are scraped inside the Docker network only: nginx never proxies /actuator, and SecurityConfig
+  # refuses /actuator/prometheus when the request came through nginx (X-Real-IP present).
+  metrics:
+    tags:
+      application: clanarena-api
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
 
 app:
   # Brand and domain are placeholders until the final name is chosen.
@@ -51,6 +59,8 @@ app:
   mongo-transactions: ${MONGO_TRANSACTIONS:true}
   jwt:
     secret: ${jwt_secret:${JWT_SECRET:}}
+    # Older signing keys still accepted during a rotation (comma separated). See JwtService.
+    previous-secrets: ${jwt_previous_secrets:${JWT_PREVIOUS_SECRETS:}}
     access-ttl-minutes: 15
     refresh-ttl-days: 30
   super-admin:

@@ -7,25 +7,34 @@ import { Pagination } from '../../components/Pagination';
 import { ProblemMessage } from '../../components/ProblemMessage';
 import { EmptyState, Spinner, Tabs } from '../../components/ui';
 
-/** Results waiting for super admin approval (decision from the design doc's open questions). */
+type Approval = 'PENDING' | 'DISPUTED' | 'APPROVED';
+
+/**
+ * Super admin approval queue. Results count for standings, Elo and tournament progress only once approved here.
+ * Disputed results are listed for visibility; the tournament host settles them, which returns them to Pending.
+ */
 export function AdminResultsPage() {
-  const [approval, setApproval] = useState<'PENDING' | 'DISPUTED'>('DISPUTED');
+  const [approval, setApproval] = useState<Approval>('PENDING');
   const [page, setPage] = useState(0);
   const list = useAdminResults(approval, page);
   const approve = useApproveResult();
 
   return (
     <div>
-      <h1 className="page-title">Results awaiting approval</h1>
+      <h1 className="page-title">Result approvals</h1>
+      <p className="mt-1 text-sm text-site-muted">
+        Standings and Elo only count approved results. Oldest first, so ratings replay in the order games were played.
+      </p>
       <div className="mt-3">
         <Tabs
           items={[
-            { value: 'DISPUTED', label: 'Disputed' },
-            { value: 'PENDING', label: 'Pending' },
+            { value: 'PENDING', label: 'Awaiting approval' },
+            { value: 'DISPUTED', label: 'Disputed (host to settle)' },
+            { value: 'APPROVED', label: 'Approved' },
           ]}
           value={approval}
           onChange={(v) => {
-            setApproval(v);
+            setApproval(v as Approval);
             setPage(0);
           }}
         />
@@ -48,9 +57,13 @@ export function AdminResultsPage() {
                 <span className="text-site-muted">
                   {match.roundLabel} · recorded {formatDateTime(match.recordedAt)}
                 </span>
-                <button className="btn-primary ml-auto" disabled={approve.isPending} onClick={() => approve.mutate(match.id)}>
-                  Approve
-                </button>
+                {match.permissions.canApprove ? (
+                  <button className="btn-primary ml-auto" disabled={approve.isPending} onClick={() => approve.mutate(match.id)}>
+                    Approve
+                  </button>
+                ) : approval === 'DISPUTED' ? (
+                  <span className="ml-auto text-xs text-site-muted">Waiting for the host to settle</span>
+                ) : null}
               </div>
               <MatchCard match={match} clanSlug={tournament.clanSlug} tournamentSlug={tournament.slug} />
             </div>

@@ -175,7 +175,9 @@ export interface MyMatch {
 
 /** GET /me/notifications?unread=true&page=&size= -> Page<Notification> & { unread: number }
  *  POST /me/notifications/read-all ; POST /me/notifications/{id}/read
- *  GET /me/notifications/unread-count -> { unread: number } */
+ *  GET /me/notifications/unread-count -> { unread: number }
+ *  GET /me/notifications/stream -> text/event-stream (401 when signed out); events:
+ *    "notification" { notification: Notification, unread: number } and "unread" { unread: number } */
 export interface Notification {
   id: ID;
   type: NotificationType;
@@ -187,7 +189,8 @@ export interface Notification {
 export type NotificationType =
   | 'JOIN_REQUEST_RECEIVED' | 'JOIN_REQUEST_DECIDED' | 'ROLE_CHANGED' | 'TOURNAMENT_INVITE' | 'ENTRY_DECIDED'
   | 'FIXTURES_PUBLISHED' | 'LINEUP_DUE' | 'LINEUP_SUBMITTED' | 'RESULT_RECORDED' | 'RESULT_EDITED'
-  | 'RESULT_DISPUTED' | 'TOURNAMENT_COMPLETED' | 'OWNER_INVITE' | 'ENTRY_RECEIVED';
+  | 'RESULT_DISPUTED' | 'TOURNAMENT_COMPLETED' | 'OWNER_INVITE' | 'ENTRY_RECEIVED'
+  | 'DISPUTE_SETTLED' | 'MATCH_VOIDED' | 'MATCH_SCHEDULED' | 'KICKOFF_REMINDER';
 
 // ---------- players ----------
 /** GET /players/{username} */
@@ -403,6 +406,22 @@ export interface Tournament extends TournamentSummary {
   canSetRated: boolean; // clan owner or super admin
   myEntry: Entry | null;
   createdAt: ISODate;
+  doubleRoundRobin: boolean;
+}
+
+// ---------- directory (cross-clan search for invite pickers; signed in) ----------
+/** GET /directory/players?q=&page=&size= -> Page<UserLite>  (size max 50)
+ *  GET /directory/clans?q=&page=&size= -> Page<DirectoryClan>
+ *  GET /directory/subteams?q=&page=&size= -> Page<DirectorySubteam> (matches subteam or clan name) */
+export interface DirectoryClan { id: ID; slug: string; name: string; logoUrl: string | null; memberCount: number }
+export interface DirectorySubteam {
+  id: ID;
+  slug: string;
+  name: string;
+  clanId: ID;
+  clanSlug: string | null;
+  clanName: string | null;
+  clanLogoUrl: string | null;
 }
 
 /** GET /clans/{slug}/tournaments?status=ONGOING,REGISTRATION|active|... -> TournamentSummary[] (drafts only for hosts)
@@ -497,7 +516,7 @@ export interface MatchResult {
   awayScore: number;
   winner: Side | 'DRAW' | null;
   winnerEntryId: ID | null;
-  decidedBy: string; // GAMES_WON | GOAL_AGGREGATE | DECIDER_GAME | HOST_DECIDES | WALKOVER | BYE
+  decidedBy: string; // GAMES_WON | GOAL_AGGREGATE | DECIDER_GAME | HOST_DECIDES | WALKOVER | BYE | VOID
   tieBreakNote: string | null;
   homeGoals: number;
   awayGoals: number;
@@ -521,10 +540,15 @@ export interface Match {
   lineups: { home: Lineup | null; away: Lineup | null; homeSubmitted: boolean; awaySubmitted: boolean };
   games: Game[];
   result: MatchResult | null;
+  /** results count for standings, Elo and progress only once APPROVED by the super admin */
   approval: ResultApproval | null;
-  dispute: { by: UserLite; reason: string; at: ISODate } | null;
+  dispute: MatchDispute | null;
   recordedAt: ISODate | null;
   version: number;
+  /** agreed kick-off time (separate from the deadline) */
+  scheduledAt: ISODate | null;
+  /** set when status is VOID; a voided knockout tie carries a result with decidedBy VOID naming who went through */
+  voided: { by: UserLite | null; reason: string; at: ISODate } | null;
   permissions: {
     canRecord: boolean;
     canEdit: boolean;
@@ -532,9 +556,22 @@ export interface Match {
     canLineupAway: boolean;
     canDispute: boolean;
     canApprove: boolean;
+    /** host: keep a DISPUTED result (POST /settle) or correct it (PUT /result with editReason) */
+    canSettle: boolean;
+    canVoid: boolean;
+    canSchedule: boolean;
   };
   /** roster players per side, for lineup and result pickers (only when caller can use them) */
   rosters?: { home: UserLite[]; away: UserLite[] };
+}
+export interface MatchDispute {
+  by: UserLite;
+  reason: string;
+  at: ISODate;
+  settledBy: UserLite | null;
+  settledAt: ISODate | null;
+  settlement: 'KEPT' | 'CORRECTED' | null;
+  settlementNote: string | null;
 }
 
 /** PUT /matches/{id}/lineup */
@@ -559,8 +596,15 @@ export interface ResultResponse {
   version: number;
 }
 /** POST /matches/{id}/walkover { winner: Side, version, note? } -> ResultResponse
- *  POST /matches/{id}/dispute { reason } -> Match
- *  POST /matches/{id}/approve -> Match (super admin) */
+ *  POST /matches/{id}/dispute { reason } -> Match (the other side, PENDING results only, once)
+ *  POST /matches/{id}/settle SettleRequest -> Match (host; DISPUTED -> PENDING, result kept)
+ *  POST /matches/{id}/approve { version? } -> Match (super admin; PENDING only)
+ *  POST /matches/{id}/void VoidRequest -> Match (host or super admin, ongoing tournaments)
+ *  PUT /matches/{id}/schedule ScheduleRequest -> Match (either side's captains/admins or the host)
+ *  POST /tournaments/{id}/entries/{entryId}/retire { reason } -> 204 (host; voids the entry's open matches) */
+export interface SettleRequest { version: number; note: string }
+export interface VoidRequest { version: number; reason: string; advance?: Side | null }
+export interface ScheduleRequest { version: number; scheduledAt: ISODate | null }
 
 export interface StandingRow {
   rank: number;
@@ -655,7 +699,8 @@ export interface ClanLeaderboardRow {
  *  PATCH /admin/clans/{id}/status { status: ClanStatus } -> AdminClan
  *  POST /admin/clans/{id}/transfer-owner { username } -> AdminClan
  *  GET /admin/clans/slug-available?slug= -> { slug, available, reason? }
- *  GET /admin/results?approval=PENDING|DISPUTED&page= -> Page<AdminResultRow>
+ *  GET /admin/results?approval=PENDING|DISPUTED|APPROVED&page= -> Page<AdminResultRow> (default PENDING, oldest first)
+ *  POST /admin/ratings/recompute -> 202 (full Elo recompute runs in the background)
  *  GET /admin/audit?action=&clanId=&from=&to=&page= -> Page<AuditEntry> */
 export interface AdminClan {
   id: ID;

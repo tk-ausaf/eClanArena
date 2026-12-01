@@ -99,6 +99,10 @@ public class SecurityConfig {
             // Authorisation is enforced per request in the services against clan memberships.
             .authorizeHttpRequests(a -> a
                     .requestMatchers("/actuator/health/**", "/actuator/health", "/actuator/info").permitAll()
+                    // Prometheus scrapes from inside the Docker network; anything relayed by nginx (which sets
+                    // X-Real-IP; X-Forwarded-* is already stripped by forward-headers handling) is refused.
+                    .requestMatchers(req -> "/actuator/prometheus".equals(req.getRequestURI())
+                            && req.getHeader("X-Real-IP") == null).permitAll()
                     .requestMatchers("/actuator/**").denyAll()
                     .anyRequest().permitAll())
             .exceptionHandling(e -> e

@@ -10,6 +10,7 @@ import com.clanarena.common.Views;
 import com.clanarena.membership.ClanAccess;
 import com.clanarena.membership.Membership;
 import com.clanarena.results.Match;
+import com.clanarena.results.MatchResultFinalized;
 import com.clanarena.results.MatchResultRecorded;
 import com.clanarena.subteam.Subteam;
 import com.clanarena.tournament.Entry;
@@ -32,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Global and clan leaderboards. The global player ranking is cached and refreshed by MatchResultRecorded,
@@ -64,6 +66,18 @@ public class LeaderboardService {
     @EventListener
     @Order(50)
     public void onResult(MatchResultRecorded e) {
+        ranked = null;
+    }
+
+    /** Elo only changes once a result is approved, reopened or voided, so the ranking cache is dropped then too. */
+    @EventListener
+    @Order(50)
+    public void onFinalized(MatchResultFinalized e) {
+        ranked = null;
+    }
+
+    /** Lets the Elo replay (which may run in the background) drop the cache once it has written new ratings. */
+    public void invalidate() {
         ranked = null;
     }
 
@@ -206,9 +220,16 @@ public class LeaderboardService {
         List<Tournament> done = mongo.find(Query.query(Criteria.where("hostClanId").is(clan.id).and("status").is("COMPLETED")),
                 Tournament.class);
         Map<String, int[]> counts = new LinkedHashMap<>();
+        Set<String> placed = new HashSet<>();
         for (Tournament t : done) {
-            credit(counts, t.winnerEntryId, 0);
-            credit(counts, t.runnerUpEntryId, 1);
+            if (t.winnerEntryId != null) placed.add(t.winnerEntryId);
+            if (t.runnerUpEntryId != null) placed.add(t.runnerUpEntryId);
+        }
+        Map<String, Entry> entryById = new HashMap<>();
+        if (!placed.isEmpty()) mongo.find(Query.query(Criteria.where("_id").in(placed)), Entry.class).forEach(e -> entryById.put(e.id, e));
+        for (Tournament t : done) {
+            credit(counts, entryById.get(t.winnerEntryId), 0);
+            credit(counts, entryById.get(t.runnerUpEntryId), 1);
         }
         Set<String> members = new HashSet<>();
         memberships.findByClanIdAndStatus(clan.id, "ACTIVE").forEach(m -> members.add(m.userId));
@@ -219,45 +240,66 @@ public class LeaderboardService {
                 .toList();
     }
 
-    private void credit(Map<String, int[]> counts, String entryId, int slot) {
-        if (entryId == null) return;
-        Entry e = mongo.findById(entryId, Entry.class);
+    private static void credit(Map<String, int[]> counts, Entry e, int slot) {
         if (e == null) return;
         List<String> players = "PLAYER".equals(e.type) ? List.of(e.refId) : e.roster;
         for (String p : players) counts.computeIfAbsent(p, k -> new int[2])[slot]++;
     }
 
+    /**
+     * Subteam table across all tournaments, in three queries: the clan's subteam entries, their tournaments' points
+     * settings, and the counted results. Only approved results (and walkovers) count, like standings.
+     */
     private List<Dto.ClanSubteamRow> subteamBoard(Clan clan) {
         List<Subteam> teams = subteams.findByClanIdOrderByNameAsc(clan.id);
-        List<Dto.ClanSubteamRow> out = new ArrayList<>();
-        Map<String, Tournament> tCache = new HashMap<>();
-        for (Subteam st : teams) {
-            int p = 0, w = 0, d = 0, l = 0, gd = 0, pts = 0;
-            for (Entry e : mongo.find(Query.query(Criteria.where("type").is("SUBTEAM").and("refId").is(st.id)), Entry.class)) {
-                Tournament t = tCache.computeIfAbsent(e.tournamentId, id -> mongo.findById(id, Tournament.class));
+        if (teams.isEmpty()) return List.of();
+        Query eq = Query.query(Criteria.where("type").is("SUBTEAM").and("refId").in(teams.stream().map(t -> t.id).toList()));
+        eq.fields().include("tournamentId", "refId");
+        Map<String, Entry> entryById = new HashMap<>();
+        mongo.find(eq, Entry.class).forEach(e -> entryById.put(e.id, e));
+
+        Map<String, Tournament> tById = new HashMap<>();
+        Map<String, int[]> stats = new HashMap<>(); // subteamId -> p, w, d, l, gd, pts
+        if (!entryById.isEmpty()) {
+            Query tq = Query.query(Criteria.where("_id").in(entryById.values().stream().map(e -> e.tournamentId).collect(Collectors.toSet())));
+            tq.fields().include("points");
+            mongo.find(tq, Tournament.class).forEach(t -> tById.put(t.id, t));
+
+            Set<String> eids = entryById.keySet();
+            Query mq = Query.query(new Criteria().andOperator(
+                    new Criteria().orOperator(Criteria.where("homeEntryId").in(eids), Criteria.where("awayEntryId").in(eids)),
+                    Criteria.where("status").in("COMPLETED", "WALKOVER").and("approval").is("APPROVED"),
+                    Criteria.where("result").ne(null)));
+            mq.fields().include("tournamentId", "homeEntryId", "awayEntryId", "result");
+            for (Match m : mongo.find(mq, Match.class)) {
+                Tournament t = tById.get(m.tournamentId);
                 if (t == null) continue;
-                List<Match> ms = mongo.find(Query.query(Criteria.where("tournamentId").is(t.id).and("status").in("COMPLETED", "WALKOVER")
-                        .orOperator(Criteria.where("homeEntryId").is(e.id), Criteria.where("awayEntryId").is(e.id))), Match.class);
-                for (Match m : ms) {
-                    if (m.result == null) continue;
-                    boolean home = e.id.equals(m.homeEntryId);
+                for (String eid : new String[]{m.homeEntryId, m.awayEntryId}) {
+                    Entry e = entryById.get(eid);
+                    if (e == null) continue;
+                    boolean home = eid.equals(m.homeEntryId);
                     int mine = home ? m.result.homeScore : m.result.awayScore, theirs = home ? m.result.awayScore : m.result.homeScore;
                     int gf = home ? m.result.homeGoals : m.result.awayGoals, ga = home ? m.result.awayGoals : m.result.homeGoals;
-                    p++;
-                    gd += gf - ga;
+                    int[] s = stats.computeIfAbsent(e.refId, k -> new int[6]);
+                    s[0]++;
+                    s[4] += gf - ga;
                     if (mine > theirs) {
-                        w++;
-                        pts += t.points.win;
+                        s[1]++;
+                        s[5] += t.points.win;
                     } else if (mine < theirs) {
-                        l++;
-                        pts += t.points.loss;
+                        s[3]++;
+                        s[5] += t.points.loss;
                     } else {
-                        d++;
-                        pts += t.points.draw;
+                        s[2]++;
+                        s[5] += t.points.draw;
                     }
                 }
             }
-            out.add(new Dto.ClanSubteamRow(st.id, st.name, st.slug, p, w, d, l, gd, pts));
+        }
+        List<Dto.ClanSubteamRow> out = new ArrayList<>();
+        for (Subteam st : teams) {
+            int[] s = stats.getOrDefault(st.id, new int[6]);
+            out.add(new Dto.ClanSubteamRow(st.id, st.name, st.slug, s[0], s[1], s[2], s[3], s[4], s[5]));
         }
         out.sort(Comparator.comparingInt((Dto.ClanSubteamRow r) -> -r.points()).thenComparingInt(r -> -r.goalDiff()));
         return out;

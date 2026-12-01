@@ -131,7 +131,7 @@ public final class Dto {
                                 List<InvitedDto> invited, Tournament.Points points, Tournament.Groups groups,
                                 Tournament.Score walkoverScore, int roundIntervalDays, List<UserLite> hosts,
                                 EntryName winner, EntryName runnerUp, boolean canManage, boolean canSetRated,
-                                EntryDto myEntry, Instant createdAt) {}
+                                EntryDto myEntry, Instant createdAt, boolean doubleRoundRobin) {}
 
     public record CreatedTournament(String id, String status, String url, long version) {}
 
@@ -158,10 +158,14 @@ public final class Dto {
     public record MatchResultDto(int homeScore, int awayScore, String winner, String winnerEntryId, String decidedBy,
                                  String tieBreakNote, int homeGoals, int awayGoals) {}
 
-    public record DisputeDto(UserLite by, String reason, Instant at) {}
+    public record DisputeDto(UserLite by, String reason, Instant at, UserLite settledBy, Instant settledAt,
+                             String settlement, String settlementNote) {}
+
+    public record VoidDto(UserLite by, String reason, Instant at) {}
 
     public record MatchPermissions(boolean canRecord, boolean canEdit, boolean canLineupHome, boolean canLineupAway,
-                                   boolean canDispute, boolean canApprove) {}
+                                   boolean canDispute, boolean canApprove, boolean canSettle, boolean canVoid,
+                                   boolean canSchedule) {}
 
     public record Rosters(List<UserLite> home, List<UserLite> away) {}
 
@@ -169,7 +173,7 @@ public final class Dto {
                            String bracketSlot, int leg, EntryRef home, EntryRef away, Instant deadline, String status,
                            LineupsDto lineups, List<GameDto> games, MatchResultDto result, String approval,
                            DisputeDto dispute, Instant recordedAt, long version, MatchPermissions permissions,
-                           Rosters rosters) {}
+                           Rosters rosters, Instant scheduledAt, VoidDto voided) {}
 
     public record LineupResponse(String side, Instant submittedAt, boolean opponentSubmitted) {}
 

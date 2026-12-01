@@ -5,6 +5,7 @@ import { BRAND_NAME } from '../app/brand';
 import { ProfileGate } from '../app/guards';
 import { relativeTime } from '../app/format';
 import { useLogout, useMarkRead, useNotifications, useUnreadCount } from '../api/hooks';
+import { useNotificationStream } from '../api/notificationStream';
 import { Avatar } from '../components/ui';
 
 function useClickOutside(onOutside: () => void) {
@@ -21,7 +22,9 @@ function useClickOutside(onOutside: () => void) {
 
 function Bell() {
   const [open, setOpen] = useState(false);
-  const unread = useUnreadCount(true);
+  // live updates over Server-Sent Events; polling only while the stream keeps failing
+  const live = useNotificationStream(true);
+  const unread = useUnreadCount(true, live.fallback);
   const list = useNotifications(false, 0, 8, open);
   const markRead = useMarkRead();
   const navigate = useNavigate();

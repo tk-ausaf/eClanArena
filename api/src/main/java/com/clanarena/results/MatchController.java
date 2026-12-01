@@ -43,8 +43,28 @@ public class MatchController {
         return results.dispute(id, req);
     }
 
+    /** Super admin only; the body ({ version }) is optional. */
     @PostMapping("/{id}/approve")
-    public Dto.MatchDto approve(@PathVariable String id) {
-        return results.approve(id);
+    public Dto.MatchDto approve(@PathVariable String id,
+                                @RequestBody(required = false) ResultService.ApproveRequest req) {
+        return results.approve(id, req);
+    }
+
+    /** Host keeps a disputed result: { version, note }. To correct it, the host edits the result instead. */
+    @PostMapping("/{id}/settle")
+    public Dto.MatchDto settle(@PathVariable String id, @RequestBody ResultService.SettleRequest req) {
+        return results.settle(id, req);
+    }
+
+    /** Host or super admin: { version, reason, advance? } (advance HOME|AWAY required for knockout ties). */
+    @PostMapping("/{id}/void")
+    public Dto.MatchDto voidMatch(@PathVariable String id, @RequestBody ResultService.VoidRequest req) {
+        return results.voidMatch(id, req);
+    }
+
+    /** Either side's captains/admins or the host: { version, scheduledAt|null }. */
+    @PutMapping("/{id}/schedule")
+    public Dto.MatchDto schedule(@PathVariable String id, @RequestBody ResultService.ScheduleRequest req) {
+        return results.schedule(id, req);
     }
 }

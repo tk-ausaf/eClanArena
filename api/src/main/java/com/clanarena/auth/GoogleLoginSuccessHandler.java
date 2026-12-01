@@ -111,7 +111,8 @@ public class GoogleLoginSuccessHandler implements AuthenticationSuccessHandler {
         if (b.length() > 18) b = b.substring(0, 18);
         String candidate = b;
         int n = 1;
-        while (users.findByUsernameLower(candidate.toLowerCase(Locale.ROOT)).isPresent() || Slugs.isReserved(candidate.toLowerCase(Locale.ROOT))) {
+        while (users.findByUsernameLower(candidate.toLowerCase(Locale.ROOT)).isPresent() || Slugs.isReserved(candidate.toLowerCase(Locale.ROOT))
+                || props.isSuperAdminUsername(candidate)) {
             candidate = b + (++n);
         }
         return candidate;

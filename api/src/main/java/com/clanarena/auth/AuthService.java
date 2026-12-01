@@ -54,6 +54,8 @@ public class AuthService {
     public Availability usernameAvailable(String u) {
         if (u == null || !Slugs.USERNAME.matcher(u).matches()) return new Availability(u, false, "INVALID");
         if (Slugs.isReserved(u.toLowerCase(Locale.ROOT))) return new Availability(u, false, "RESERVED");
+        // Only the bootstrap may create the super admin's account, so nobody can claim that name first.
+        if (props.isSuperAdminUsername(u)) return new Availability(u, false, "RESERVED");
         boolean taken = users.findByUsernameLower(u.toLowerCase(Locale.ROOT)).isPresent();
         return new Availability(u, !taken, taken ? "TAKEN" : null);
     }

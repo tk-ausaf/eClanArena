@@ -67,6 +67,11 @@ export function TournamentAdminPage() {
           </span>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
+          {preLock ? (
+            <Link className="btn" to={`${base}/edit`}>
+              Edit settings
+            </Link>
+          ) : null}
           {t.status === 'DRAFT' ? (
             <button className="btn-clan" disabled={publish.isPending} onClick={() => publish.mutate({ id: t.id, version: t.version })}>
               Publish (open registration)

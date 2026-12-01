@@ -40,12 +40,24 @@ public class EmailQueue {
         this.smtpHost = env.getProperty("spring.mail.host", "");
     }
 
+    /** One outgoing email. */
+    public record Mail(String to, String subject, String body) {}
+
     public void enqueue(String to, String subject, String body) {
-        if (to == null || to.isBlank()) return;
-        Document d = new Document("to", to).append("subject", subject).append("body", body)
-                .append("status", "QUEUED").append("attempts", 0)
-                .append("createdAt", new Date()).append("nextAttemptAt", new Date());
-        mongo.getCollection(COLLECTION).insertOne(d);
+        enqueueAll(List.of(new Mail(to, subject, body)));
+    }
+
+    /** Queues many emails with a single insert. */
+    public void enqueueAll(List<Mail> mails) {
+        Date now = new Date();
+        List<Document> docs = new ArrayList<>();
+        for (Mail m : mails) {
+            if (m.to() == null || m.to().isBlank()) continue;
+            docs.add(new Document("to", m.to()).append("subject", m.subject()).append("body", m.body())
+                    .append("status", "QUEUED").append("attempts", 0)
+                    .append("createdAt", now).append("nextAttemptAt", now));
+        }
+        if (!docs.isEmpty()) mongo.getCollection(COLLECTION).insertMany(docs);
     }
 
     @Scheduled(fixedDelay = 15_000, initialDelay = 20_000)

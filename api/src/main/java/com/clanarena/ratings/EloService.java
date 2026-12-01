@@ -3,21 +3,25 @@ package com.clanarena.ratings;
 import com.clanarena.clan.Clan;
 import com.clanarena.common.Repos;
 import com.clanarena.results.Match;
-import com.clanarena.results.MatchResultRecorded;
-import com.clanarena.tournament.Entry;
+import com.clanarena.results.MatchResultFinalized;
 import com.clanarena.tournament.Tournament;
 import com.clanarena.user.Elo;
 import com.clanarena.user.User;
+import jakarta.annotation.PreDestroy;
+import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.aggregation.AggregationOptions;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,12 +31,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Elo: E_A = 1 / (1 + 10^((R_B - R_A)/400)), R_A' = R_A + K (S_A - E_A); everyone starts at 1200.
  * Players move on every 1v1 game in a rated tournament (K 40 for the first 15 games, then 24).
  * Clans move on clan-vs-clan team results in rated tournaments (K 32). Walkovers and byes change nothing.
- * Every change is stored in ratingEvents; editing a past result replays everything from that point.
+ * Only results the super admin approved count. Every change is stored in ratingEvents; any approval, change or void
+ * replays everything from that match's time on a single background thread, merging requests that queue up.
  */
 @Service
 public class EloService {
@@ -41,11 +48,15 @@ public class EloService {
     private final MongoTemplate mongo;
     private final Repos.TournamentRepo tournaments;
     private final Repos.EntryRepo entries;
+    /** Lazy, to avoid a construction cycle; its ranking cache is dropped once a replay has written new ratings. */
+    private final org.springframework.beans.factory.ObjectProvider<com.clanarena.leaderboard.LeaderboardService> leaderboards;
 
-    public EloService(MongoTemplate mongo, Repos.TournamentRepo tournaments, Repos.EntryRepo entries) {
+    public EloService(MongoTemplate mongo, Repos.TournamentRepo tournaments, Repos.EntryRepo entries,
+                      org.springframework.beans.factory.ObjectProvider<com.clanarena.leaderboard.LeaderboardService> leaderboards) {
         this.mongo = mongo;
         this.tournaments = tournaments;
         this.entries = entries;
+        this.leaderboards = leaderboards;
     }
 
     public static double expected(double ra, double rb) {
@@ -65,37 +76,64 @@ public class EloService {
         final List<RatingEvent> events = new ArrayList<>();
     }
 
-    @EventListener
+    // ---------- background replays ----------
+
+    /** One worker thread: replays never interleave, and requests that pile up are merged into one. */
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread th = new Thread(r, "elo-replay");
+        th.setDaemon(true);
+        return th;
+    });
+    private final Object queueLock = new Object();
+    private Instant queuedFrom; // earliest point any waiting request needs
+    private boolean drainScheduled;
+
+    /**
+     * A result started or stopped counting (approved, approved result edited, voided). Runs after the
+     * transaction commits so the worker sees the change; without transactions it runs straight away.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     @Order(30)
-    public void onResult(MatchResultRecorded e) {
-        if (e.edit()) {
-            replayFrom(e.replayFrom() == null ? Instant.EPOCH : e.replayFrom());
-            return;
-        }
+    public void onFinalized(MatchResultFinalized e) {
+        if (e.matchId() == null) return;
         Tournament t = tournaments.findById(e.tournamentId()).orElse(null);
-        Match m = mongo.findById(e.matchId(), Match.class);
-        if (t == null || m == null || !t.rated || !"COMPLETED".equals(m.status)) return;
-        State s = new State();
-        loadCurrent(s, m, t);
-        apply(s, m, t);
-        persist(s, true);
+        if (t == null || !t.rated) return;
+        requestReplay(e.playedAt() == null ? Instant.EPOCH : e.playedAt());
     }
 
-    private void loadCurrent(State s, Match m, Tournament t) {
-        Set<String> pids = new HashSet<>();
-        m.games.forEach(g -> {
-            pids.add(g.homePlayerId);
-            pids.add(g.awayPlayerId);
-        });
-        for (User u : mongo.find(Query.query(Criteria.where("_id").in(pids)), User.class)) {
-            s.players.put(u.id, u.elo == null ? new Elo() : new Elo(u.elo.rating, u.elo.games));
+    /** Queues a replay from {@code from}; queued requests coalesce to the earliest point. */
+    public void requestReplay(Instant from) {
+        synchronized (queueLock) {
+            queuedFrom = queuedFrom == null || from.isBefore(queuedFrom) ? from : queuedFrom;
+            if (drainScheduled) return;
+            drainScheduled = true;
         }
-        if ("CLAN".equals(t.participantType)) {
-            for (String cid : clanIds(m)) {
-                Clan c = mongo.findById(cid, Clan.class);
-                if (c != null) s.clans.put(c.id, c.elo == null ? new Elo() : new Elo(c.elo.rating, c.elo.games));
+        worker.execute(this::drain);
+    }
+
+    private void drain() {
+        while (true) {
+            Instant from;
+            synchronized (queueLock) {
+                from = queuedFrom;
+                queuedFrom = null;
+                if (from == null) {
+                    drainScheduled = false;
+                    return;
+                }
+            }
+            try {
+                replayFrom(from);
+            } catch (RuntimeException ex) {
+                // keep the worker alive; the next request or a full recompute repairs the ratings
+                log.error("Elo replay from {} failed", from, ex);
             }
         }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        worker.shutdown();
     }
 
     private List<String> clanIds(Match m) {
@@ -163,56 +201,75 @@ public class EloService {
         return Math.round(v * 10.0) / 10.0;
     }
 
-    private void persist(State s, boolean onlyTouched) {
-        for (var p : s.players.entrySet()) {
-            mongo.updateFirst(Query.query(Criteria.where("_id").is(p.getKey())),
-                    new Update().set("elo.rating", p.getValue().rating).set("elo.games", p.getValue().games), User.class);
-        }
-        for (var c : s.clans.entrySet()) {
-            mongo.updateFirst(Query.query(Criteria.where("_id").is(c.getKey())),
-                    new Update().set("elo.rating", c.getValue().rating).set("elo.games", c.getValue().games), Clan.class);
-        }
-        if (!s.events.isEmpty()) mongo.insertAll(s.events);
-    }
-
     /**
      * Deletes rating events from {@code from} onward and replays every rated game after it in time order.
      * Replaying from Instant.EPOCH is a full recompute.
      */
     public synchronized void replayFrom(Instant from) {
         long started = System.currentTimeMillis();
-        mongo.remove(Query.query(Criteria.where("occurredAt").gte(from)), RatingEvent.class);
+        boolean full = !from.isAfter(Instant.EPOCH);
+        Query removed = Query.query(Criteria.where("occurredAt").gte(from));
+        // subjects whose stored rating may change: everyone in a removed event, plus everyone replayed below
+        Set<String> touchedPlayers = new HashSet<>(mongo.findDistinct(
+                Query.query(Criteria.where("occurredAt").gte(from).and("subjectType").is("PLAYER")), "subjectId", RatingEvent.class, String.class));
+        Set<String> touchedClans = new HashSet<>(mongo.findDistinct(
+                Query.query(Criteria.where("occurredAt").gte(from).and("subjectType").is("CLAN")), "subjectId", RatingEvent.class, String.class));
+        mongo.remove(removed, RatingEvent.class);
 
+        // state just before `from`: the last rating and the number of rated games per subject, folded in the database
         State s = new State();
-        // state just before `from`: fold the surviving events
-        Query before = Query.query(Criteria.where("occurredAt").lt(from)).with(Sort.by("occurredAt", "matchId", "gameOrder"));
-        for (RatingEvent ev : mongo.find(before, RatingEvent.class)) {
-            Map<String, Elo> map = "CLAN".equals(ev.subjectType) ? s.clans : s.players;
-            Elo e = map.computeIfAbsent(ev.subjectId, k -> new Elo());
-            e.rating = ev.after;
-            e.games++;
+        if (!full) {
+            Aggregation agg = Aggregation.newAggregation(
+                    Aggregation.match(Criteria.where("occurredAt").lt(from)),
+                    Aggregation.sort(Sort.by("occurredAt", "matchId", "gameOrder")),
+                    Aggregation.group("subjectType", "subjectId").last("after").as("rating").count().as("games"))
+                    .withOptions(AggregationOptions.builder().allowDiskUse(true).build());
+            for (Document d : mongo.aggregate(agg, RatingEvent.class, Document.class).getMappedResults()) {
+                Document id = d.get("_id", Document.class);
+                Map<String, Elo> map = "CLAN".equals(id.getString("subjectType")) ? s.clans : s.players;
+                map.put(id.getString("subjectId"), new Elo(((Number) d.get("rating")).doubleValue(), ((Number) d.get("games")).intValue()));
+            }
         }
-        List<RatingEvent> kept = new ArrayList<>();
 
         Set<String> rated = new HashSet<>();
         mongo.find(Query.query(Criteria.where("rated").is(true)), Tournament.class).forEach(t -> rated.add(t.id));
         Map<String, Tournament> tById = new HashMap<>();
-        Query q = Query.query(Criteria.where("status").is("COMPLETED").and("playedAt").gte(from).and("tournamentId").in(rated))
+        // only approved, played results move ratings
+        Query q = Query.query(Criteria.where("status").is("COMPLETED").and("approval").is("APPROVED")
+                        .and("playedAt").gte(from).and("tournamentId").in(rated))
                 .with(Sort.by("playedAt", "_id"));
         for (Match m : mongo.find(q, Match.class)) {
             Tournament t = tById.computeIfAbsent(m.tournamentId, id -> mongo.findById(id, Tournament.class));
             if (t != null) apply(s, m, t);
         }
-        kept.addAll(s.events);
-        s.events.clear();
-        s.events.addAll(kept);
+        for (RatingEvent ev : s.events) ("CLAN".equals(ev.subjectType) ? touchedClans : touchedPlayers).add(ev.subjectId);
 
-        // everyone not mentioned anymore goes back to a clean start
-        mongo.updateMulti(Query.query(Criteria.where("_id").nin(s.players.keySet()).and("elo.games").gt(0)),
-                new Update().set("elo.rating", Elo.START).set("elo.games", 0), User.class);
-        mongo.updateMulti(Query.query(Criteria.where("_id").nin(s.clans.keySet()).and("elo.games").gt(0)),
-                new Update().set("elo.rating", Elo.START).set("elo.games", 0), Clan.class);
-        persist(s, false);
-        log.info("Elo replay from {} finished in {} ms ({} events)", from, System.currentTimeMillis() - started, kept.size());
+        if (full) {
+            // everyone without a replayed game goes back to a clean start
+            mongo.updateMulti(Query.query(Criteria.where("_id").nin(s.players.keySet()).and("elo.games").gt(0)),
+                    new Update().set("elo.rating", Elo.START).set("elo.games", 0), User.class);
+            mongo.updateMulti(Query.query(Criteria.where("_id").nin(s.clans.keySet()).and("elo.games").gt(0)),
+                    new Update().set("elo.rating", Elo.START).set("elo.games", 0), Clan.class);
+            touchedPlayers.retainAll(s.players.keySet());
+            touchedClans.retainAll(s.clans.keySet());
+        }
+        persistTouched(s, touchedPlayers, touchedClans);
+        leaderboards.ifAvailable(com.clanarena.leaderboard.LeaderboardService::invalidate);
+        log.info("Elo replay from {} finished in {} ms ({} events)", from, System.currentTimeMillis() - started, s.events.size());
+    }
+
+    /** Writes the final rating of every touched subject; one with no games left goes back to the start. */
+    private void persistTouched(State s, Set<String> players, Set<String> clans) {
+        for (String id : players) {
+            Elo e = s.players.getOrDefault(id, new Elo());
+            mongo.updateFirst(Query.query(Criteria.where("_id").is(id)),
+                    new Update().set("elo.rating", e.rating).set("elo.games", e.games), User.class);
+        }
+        for (String id : clans) {
+            Elo e = s.clans.getOrDefault(id, new Elo());
+            mongo.updateFirst(Query.query(Criteria.where("_id").is(id)),
+                    new Update().set("elo.rating", e.rating).set("elo.games", e.games), Clan.class);
+        }
+        if (!s.events.isEmpty()) mongo.insertAll(s.events);
     }
 }

@@ -1,0 +1,56 @@
+groups:
+  - name: clanarena
+    rules:
+      - alert: ApiDown
+        expr: up{job="clanarena-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "API is not answering metrics scrapes"
+
+      - alert: EmailQueueBackedUp
+        expr: clanarena_email_stuck > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} email(s) have waited more than 10 minutes"
+          description: "Check SMTP settings and the API log for 'Email send failed'."
+
+      - alert: EmailsFailing
+        expr: clanarena_email_failed_24h > 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} emails gave up after all retries in the last 24 hours"
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="clanarena-api",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_requests_seconds_count{job="clanarena-api"}[5m])), 1e-9) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 5% of API requests are failing with 5xx"
+
+      - alert: SlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="clanarena-api"}[5m]))) > 1.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 API latency above 1.5 s"
+
+      - alert: HeapNearlyFull
+        expr: |
+          sum(jvm_memory_used_bytes{job="clanarena-api",area="heap"})
+            / sum(jvm_memory_max_bytes{job="clanarena-api",area="heap"}) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "API heap above 90%"
+
+      - alert: ResultsWaitingForApproval
+        expr: clanarena_results_pending > 0
+        for: 48h
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $value }} results have waited 2 days for super admin approval"

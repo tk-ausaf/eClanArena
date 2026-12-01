@@ -25,6 +25,8 @@ public class User {
     public String platform; // MOBILE | PLAYSTATION | XBOX | PC
     public String timezone = "UTC";
     public String globalRole = "PLAYER"; // PLAYER | SUPER_ADMIN
+    /** Set only by SuperAdminBootstrap when it creates the account; the role is never granted to any other account. */
+    public boolean superAdminAccount;
     public Elo elo = new Elo();
     public String status = "ACTIVE"; // ACTIVE | DELETED
     public boolean profileCompleted;

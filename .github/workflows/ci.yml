@@ -1,0 +1,69 @@
+# Builds both images on every push and pull request. Everything resolves through the internal registry:
+# set these repository secrets (or the equivalent in your CI system):
+#   NPM_REGISTRY_URL, MAVEN_REGISTRY_URL        internal registry URLs (required)
+#   NPM_USER_NPMRC                               only if the npm registry needs auth: a user-level .npmrc
+#                                                holding the registry's auth line
+#   MAVEN_REGISTRY_USER, MAVEN_REGISTRY_PASSWORD only if the Maven registry needs auth
+# Base images (node, maven, temurin, nginx) are pulled by Docker; point the runner's Docker daemon at the
+# internal image mirror if public registries are blocked.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lockfile must be committed
+        run: |
+          test -f web/package-lock.json || { echo "web/package-lock.json is missing: run npm install against the internal registry and commit it"; exit 1; }
+
+      - name: Registry secrets present
+        env:
+          NPM_REGISTRY_URL: ${{ secrets.NPM_REGISTRY_URL }}
+          MAVEN_REGISTRY_URL: ${{ secrets.MAVEN_REGISTRY_URL }}
+        run: |
+          test -n "$NPM_REGISTRY_URL" || { echo "NPM_REGISTRY_URL secret is not set"; exit 1; }
+          test -n "$MAVEN_REGISTRY_URL" || { echo "MAVEN_REGISTRY_URL secret is not set"; exit 1; }
+
+      - name: Build API image (compiles with Maven)
+        env:
+          MAVEN_REGISTRY_URL: ${{ secrets.MAVEN_REGISTRY_URL }}
+          MAVEN_REGISTRY_USER: ${{ secrets.MAVEN_REGISTRY_USER }}
+          MAVEN_REGISTRY_PASSWORD: ${{ secrets.MAVEN_REGISTRY_PASSWORD }}
+        run: |
+          printf '%s' "$MAVEN_REGISTRY_USER" > "$RUNNER_TEMP/maven_user"
+          printf '%s' "$MAVEN_REGISTRY_PASSWORD" > "$RUNNER_TEMP/maven_password"
+          DOCKER_BUILDKIT=1 docker build \
+            --build-arg MAVEN_REGISTRY_URL="$MAVEN_REGISTRY_URL" \
+            --secret id=maven_user,src="$RUNNER_TEMP/maven_user" \
+            --secret id=maven_password,src="$RUNNER_TEMP/maven_password" \
+            -t clanarena-api:ci ./api
+          rm -f "$RUNNER_TEMP/maven_user" "$RUNNER_TEMP/maven_password"
+
+      - name: Build web image (type-checks and bundles with npm ci)
+        env:
+          NPM_REGISTRY_URL: ${{ secrets.NPM_REGISTRY_URL }}
+          NPM_USER_NPMRC: ${{ secrets.NPM_USER_NPMRC }}
+        run: |
+          printf '%s\n' "$NPM_USER_NPMRC" > "$RUNNER_TEMP/npmrc"
+          DOCKER_BUILDKIT=1 docker build \
+            --build-arg NPM_REGISTRY_URL="$NPM_REGISTRY_URL" \
+            --secret id=npmrc,src="$RUNNER_TEMP/npmrc" \
+            -t clanarena-web:ci ./web
+          rm -f "$RUNNER_TEMP/npmrc"
+
+      - name: Compose file is valid
+        env:
+          NPM_REGISTRY_URL: ${{ secrets.NPM_REGISTRY_URL }}
+          MAVEN_REGISTRY_URL: ${{ secrets.MAVEN_REGISTRY_URL }}
+          SUPER_ADMIN_USERNAME: ci_admin
+        run: docker compose config --quiet

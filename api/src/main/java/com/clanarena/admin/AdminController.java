@@ -85,8 +85,9 @@ public class AdminController {
         return admin.audit(action, clanId, from, to, page, size);
     }
 
+    /** Starts a full Elo recompute in the background (202). */
     @PostMapping("/admin/ratings/recompute")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @ResponseStatus(HttpStatus.ACCEPTED)
     public void recompute() {
         admin.recomputeRatings();
     }

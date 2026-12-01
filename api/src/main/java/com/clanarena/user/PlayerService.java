@@ -12,6 +12,8 @@ import com.clanarena.ratings.RatingEvent;
 import com.clanarena.results.Match;
 import com.clanarena.tournament.Entry;
 import com.clanarena.tournament.Tournament;
+import com.mongodb.client.MongoCollection;
+import org.bson.Document;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -47,35 +49,44 @@ public class PlayerService {
                 .filter(u -> "ACTIVE".equals(u.status)).orElseThrow(() -> ApiException.notFound("Player"));
     }
 
-    private static Criteria playedBy(String userId) {
-        return new Criteria().orOperator(Criteria.where("games.homePlayerId").is(userId), Criteria.where("games.awayPlayerId").is(userId));
-    }
-
     public Dto.PlayerProfile profile(String username) {
         User u = find(username);
         List<Dto.PlayerClan> clans = me.myMemberships(u.id).stream()
                 .map(m -> new Dto.PlayerClan(m.clanSlug(), m.clanName(), m.logoUrl(), m.theme(), m.roles(), m.subteamName()))
                 .toList();
-        int played = 0, won = 0, drawn = 0, lost = 0;
-        for (Match m : mongo.find(Query.query(Criteria.where("status").is("COMPLETED").andOperator(playedBy(u.id))), Match.class)) {
-            for (Match.Game g : m.games) {
-                int mine, theirs;
-                if (u.id.equals(g.homePlayerId)) {
-                    mine = g.homeGoals;
-                    theirs = g.awayGoals;
-                } else if (u.id.equals(g.awayPlayerId)) {
-                    mine = g.awayGoals;
-                    theirs = g.homeGoals;
-                } else continue;
-                played++;
-                if (mine > theirs) won++;
-                else if (mine < theirs) lost++;
-                else drawn++;
-            }
-        }
+        // win/draw/loss totals computed in the database instead of loading every match
+        Document eq = new Document("$eq", List.of("$games.homePlayerId", u.id));
+        // only results the super admin approved count towards the record
+        List<Document> pipeline = new ArrayList<>(gamesOf(u.id));
+        pipeline.add(1, new Document("$match", new Document("approval", "APPROVED")));
+        pipeline.add(new Document("$project", new Document("mine", new Document("$cond", List.of(eq, "$games.homeGoals", "$games.awayGoals")))
+                .append("theirs", new Document("$cond", List.of(eq, "$games.awayGoals", "$games.homeGoals")))));
+        pipeline.add(new Document("$group", new Document("_id", null)
+                .append("played", new Document("$sum", 1))
+                .append("won", new Document("$sum", new Document("$cond", List.of(new Document("$gt", List.of("$mine", "$theirs")), 1, 0))))
+                .append("lost", new Document("$sum", new Document("$cond", List.of(new Document("$lt", List.of("$mine", "$theirs")), 1, 0))))));
+        Document agg = matchCollection().aggregate(pipeline).first();
+        int played = agg == null ? 0 : agg.getInteger("played", 0);
+        int won = agg == null ? 0 : agg.getInteger("won", 0);
+        int lost = agg == null ? 0 : agg.getInteger("lost", 0);
         return new Dto.PlayerProfile(u.id, u.username, u.displayName, u.avatarUrl, u.platform, u.efootballId, u.createdAt,
-                Views.eloInfo(u.elo), leaderboards.globalRank(u.id), new Dto.PlayerRecord(played, won, drawn, lost), clans,
-                titles(u.id));
+                Views.eloInfo(u.elo), leaderboards.globalRank(u.id), new Dto.PlayerRecord(played, won, played - won - lost, lost),
+                clans, titles(u.id));
+    }
+
+    private MongoCollection<Document> matchCollection() {
+        return mongo.getCollection(mongo.getCollectionName(Match.class));
+    }
+
+    /** Pipeline prefix: one document per completed game the user played, newest match first. */
+    private static List<Document> gamesOf(String userId) {
+        Document byUser = new Document("$or", List.of(new Document("games.homePlayerId", userId),
+                new Document("games.awayPlayerId", userId)));
+        return List.of(
+                new Document("$match", new Document("status", "COMPLETED").append("$or", byUser.get("$or"))),
+                new Document("$sort", new Document("playedAt", -1).append("_id", -1)),
+                new Document("$unwind", "$games"),
+                new Document("$match", byUser));
     }
 
     private List<Dto.TitleDto> titles(String userId) {
@@ -102,18 +113,25 @@ public class PlayerService {
     public PageResponse<Dto.PlayerGame> games(String username, Integer page, Integer size) {
         User u = find(username);
         int p = PageResponse.clampPage(page), s = PageResponse.clampSize(size);
-        Query q = Query.query(Criteria.where("status").is("COMPLETED").andOperator(playedBy(u.id)))
-                .with(Sort.by(Sort.Direction.DESC, "playedAt"));
-        List<Match> ms = mongo.find(q, Match.class);
-        // flatten to games
-        List<Object[]> games = new ArrayList<>();
-        for (Match m : ms) {
-            for (Match.Game g : m.games) {
-                if (u.id.equals(g.homePlayerId) || u.id.equals(g.awayPlayerId)) games.add(new Object[]{m, g});
+        // flatten to games and page in the database; each row comes back as a Match holding just that one game
+        List<Document> pipeline = new ArrayList<>(gamesOf(u.id));
+        pipeline.add(new Document("$facet", new Document("total", List.of(new Document("$count", "n")))
+                .append("page", List.of(
+                        new Document("$skip", (long) p * s),
+                        new Document("$limit", s),
+                        new Document("$project", new Document("tournamentId", 1).append("stage", 1).append("round", 1)
+                                .append("groupId", 1).append("homeEntryId", 1).append("awayEntryId", 1)
+                                .append("playedAt", 1).append("status", 1).append("games", List.of("$games")))))));
+        Document facet = matchCollection().aggregate(pipeline).first();
+        List<Document> totalDocs = facet == null ? List.of() : facet.getList("total", Document.class);
+        long totalGames = totalDocs.isEmpty() ? 0 : ((Number) totalDocs.get(0).get("n")).longValue();
+        List<Object[]> slice = new ArrayList<>();
+        if (facet != null) {
+            for (Document d : facet.getList("page", Document.class)) {
+                Match m = mongo.getConverter().read(Match.class, d);
+                if (!m.games.isEmpty()) slice.add(new Object[]{m, m.games.get(0)});
             }
         }
-        int from = Math.min(games.size(), p * s), to = Math.min(games.size(), from + s);
-        List<Object[]> slice = games.subList(from, to);
 
         Set<String> tIds = new HashSet<>(), oppIds = new HashSet<>(), entryIds = new HashSet<>(), matchIds = new HashSet<>();
         for (Object[] x : slice) {
@@ -155,7 +173,7 @@ public class PlayerService {
                     new Dto.Opponent(opp == null ? null : opp.username, opp == null ? "Unknown" : opp.displayName, oppClan),
                     gf, ga, gf > ga ? "W" : gf < ga ? "L" : "D", deltas.get(m.id + ":" + g.order)));
         }
-        return new PageResponse<>(out, p, s, games.size());
+        return new PageResponse<>(out, p, s, totalGames);
     }
 
     public List<Dto.RatingPoint> ratingHistory(String username) {

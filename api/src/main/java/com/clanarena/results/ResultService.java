@@ -195,23 +195,38 @@ public class ResultService {
 
         Map<String, Object> before = edit ? snapshot(m) : null;
         Instant replayFrom = m.playedAt;
+        boolean wasCounted = m.counts();
+        boolean settlesDispute = edit && "DISPUTED".equals(m.approval) && m.dispute != null;
         m.games = games;
         m.result = result;
         m.status = "COMPLETED";
         m.recordedBy = CurrentUser.idOrNull();
         m.recordedAt = Instant.now();
         if (m.playedAt == null) m.playedAt = m.recordedAt;
-        m.approval = CurrentUser.superAdmin() ? "APPROVED" : "PENDING";
-        if (edit) m.dispute = null;
+        // every new or changed result waits for the super admin before it counts
+        setApproval(m);
+        if (settlesDispute) {
+            // the host corrected the scores: that settles the dispute, and the result goes back for approval
+            m.dispute.settledBy = CurrentUser.idOrNull();
+            m.dispute.settledAt = m.recordedAt;
+            m.dispute.settlement = "CORRECTED";
+            m.dispute.settlementNote = req.editReason().trim();
+        }
         matches.save(m);
 
         String label = t.name + " " + views.ctx(t, clan).label(m);
         if (edit) {
             audit.log("RESULT_EDITED", "MATCH", m.id, label, clan.id, before, snapshot(m), req.editReason().trim());
+            if (settlesDispute) {
+                audit.log("DISPUTE_SETTLED", "MATCH", m.id, label, clan.id, null, Map.of("settlement", "CORRECTED"),
+                        req.editReason().trim());
+                notifySettled(l, m, label);
+            }
         } else {
             audit.log("RESULT_RECORDED", "MATCH", m.id, label, clan.id, null, snapshot(m), null);
         }
         events.publishEvent(new MatchResultRecorded(t.id, m.id, edit, replayFrom == null ? m.playedAt : replayFrom, true));
+        if (wasCounted || m.counts()) events.publishEvent(new MatchResultFinalized(t.id, m.id, m.playedAt));
 
         // first leg edited after the second leg: the tie aggregate changes too
         if (edit && knockout && legs == 2 && m.leg == 1) {
@@ -225,11 +240,27 @@ public class ResultService {
                     throw ApiException.unprocessable("TIE_UNRESOLVED",
                             "This change leaves the tie level. Edit the second leg to settle it.", "games");
                 }
+                boolean leg2Counted = leg2.counts();
+                setApproval(leg2);
                 matches.save(leg2);
                 events.publishEvent(new MatchResultRecorded(t.id, leg2.id, true, leg2.playedAt, false));
+                if (leg2Counted || leg2.counts()) events.publishEvent(new MatchResultFinalized(t.id, leg2.id, leg2.playedAt));
             }
         }
         return response(m);
+    }
+
+    /** Results the super admin records count at once; anyone else's wait in PENDING for approval. */
+    private static void setApproval(Match m) {
+        if (CurrentUser.superAdmin()) {
+            m.approval = "APPROVED";
+            m.approvedBy = CurrentUser.idOrNull();
+            m.approvedAt = Instant.now();
+        } else {
+            m.approval = "PENDING";
+            m.approvedBy = null;
+            m.approvedAt = null;
+        }
     }
 
     private static MatchResolver.Score swapped(Match.Result r) {
@@ -373,13 +404,16 @@ public class ResultService {
             x.recordedBy = CurrentUser.idOrNull();
             x.recordedAt = now;
             x.playedAt = now;
-            x.approval = CurrentUser.superAdmin() ? "APPROVED" : "PENDING";
+            setApproval(x);
             matches.save(x);
             if (x.leg >= last.leg) last = x;
         }
         audit.log("WALKOVER_RECORDED", "MATCH", m.id, t.name + " " + views.ctx(t, l.clan).label(m), l.clan.id, null,
                 Map.of("winnerEntryId", winnerEntry), req.note());
         for (Match x : toSet) events.publishEvent(new MatchResultRecorded(t.id, x.id, false, now, x == last));
+        for (Match x : toSet) {
+            if (x.counts()) events.publishEvent(new MatchResultFinalized(t.id, x.id, x.playedAt));
+        }
         return response(m);
     }
 
@@ -394,6 +428,9 @@ public class ResultService {
         Match m = l.m;
         if (!m.hasResult() || "BYE".equals(m.status)) throw ApiException.invalidState("There's no result to dispute.");
         if (!"PENDING".equals(m.approval)) throw ApiException.invalidState("This result can't be disputed now.");
+        if (m.dispute != null && m.dispute.settledAt != null) {
+            throw ApiException.invalidState("The host already settled a dispute on this result.");
+        }
         Entry home = entries.findById(m.homeEntryId).orElse(null), away = entries.findById(m.awayEntryId).orElse(null);
         if (!(access.managesEntry(home) || access.managesEntry(away)) || uid.equals(m.recordedBy)) {
             throw ApiException.forbidden("Only the other side's captains or admins can dispute this result.");
@@ -410,25 +447,263 @@ public class ResultService {
         m.dispute = d;
         matches.save(m);
         audit.log("RESULT_DISPUTED", "MATCH", m.id, l.t.name, l.clan.id, null, null, reason);
-        Set<String> notify = new HashSet<>(l.t.hostIds);
-        users.findByGlobalRole("SUPER_ADMIN").forEach(u -> notify.add(u.id));
-        notifications.notify(notify, "RESULT_DISPUTED", "A result in " + l.t.name + " was disputed",
+        // the host settles disputes; the super admin is told so they hold off approving
+        Set<String> hosts = hostRecipients(l);
+        hosts.remove(uid);
+        notifications.notify(hosts, "RESULT_DISPUTED", "A result in " + l.t.name + " was disputed. Settle it on the match page.",
+                matchLink(l, m), Map.of("matchId", m.id));
+        Set<String> admins = new HashSet<>();
+        users.findByGlobalRole("SUPER_ADMIN").forEach(u -> admins.add(u.id));
+        admins.removeAll(hosts);
+        admins.remove(uid);
+        notifications.notify(admins, "RESULT_DISPUTED", "A result in " + l.t.name + " was disputed",
                 "/admin/results", Map.of("matchId", m.id));
         return get(m.id);
     }
 
+    public record SettleRequest(Long version, String note) {}
+
+    /**
+     * The host keeps a disputed result as recorded. To correct it instead, the host edits the result
+     * (PUT /result with an editReason), which settles the dispute as CORRECTED. Either way the result goes back
+     * to PENDING for the super admin.
+     */
     @Transactional
-    public Dto.MatchDto approve(String matchId) {
+    public Dto.MatchDto settle(String matchId, SettleRequest req) {
+        CurrentUser.requireId();
+        Loaded l = load(matchId);
+        Match m = l.m;
+        access.requireManage(l.t, l.clan);
+        if (!"DISPUTED".equals(m.approval) || m.dispute == null) throw ApiException.invalidState("There's no open dispute on this result.");
+        if (req.version() == null || req.version() != m.versionValue()) throw ApiException.versionConflict();
+        String note = req.note() == null ? "" : req.note().trim();
+        if (note.isEmpty() || note.length() > 500) {
+            throw ApiException.unprocessable("VALIDATION_FAILED", "Explain the decision (up to 500 characters).", "note");
+        }
+        m.approval = "PENDING";
+        m.dispute.settledBy = CurrentUser.idOrNull();
+        m.dispute.settledAt = Instant.now();
+        m.dispute.settlement = "KEPT";
+        m.dispute.settlementNote = note;
+        matches.save(m);
+        String label = l.t.name + " " + views.ctx(l.t, l.clan).label(m);
+        audit.log("DISPUTE_SETTLED", "MATCH", m.id, label, l.clan.id, null, Map.of("settlement", "KEPT"), note);
+        notifySettled(l, m, label);
+        return get(m.id);
+    }
+
+    private void notifySettled(Loaded l, Match m, String label) {
+        Set<String> to = new HashSet<>();
+        if (m.dispute != null && m.dispute.by != null) to.add(m.dispute.by);
+        if (m.recordedBy != null) to.add(m.recordedBy);
+        to.remove(CurrentUser.idOrNull());
+        notifications.notify(to, "DISPUTE_SETTLED", "The host settled the dispute on " + label, matchLink(l, m),
+                Map.of("matchId", m.id));
+        Set<String> admins = new HashSet<>();
+        users.findByGlobalRole("SUPER_ADMIN").forEach(u -> admins.add(u.id));
+        admins.remove(CurrentUser.idOrNull());
+        admins.removeAll(to);
+        notifications.notify(admins, "DISPUTE_SETTLED", "Dispute settled on " + label + "; it's ready for approval",
+                "/admin/results", Map.of("matchId", m.id));
+    }
+
+    private Set<String> hostRecipients(Loaded l) {
+        Set<String> out = new HashSet<>(l.t.hostIds);
+        if (l.clan != null && l.clan.ownerId != null) out.add(l.clan.ownerId);
+        return out;
+    }
+
+    private static String matchLink(Loaded l, Match m) {
+        return TournamentProgress.link(l.t, l.clan) + "/matches/" + m.id + "/result";
+    }
+
+    public record ApproveRequest(Long version) {}
+
+    @Transactional
+    public Dto.MatchDto approve(String matchId, ApproveRequest req) {
         CurrentUser.requireSuperAdmin();
         Loaded l = load(matchId);
         Match m = l.m;
-        if (!m.hasResult() || "BYE".equals(m.status)) throw ApiException.invalidState("There's no result to approve.");
+        if (!m.hasResult() || "BYE".equals(m.status) || m.result == null) throw ApiException.invalidState("There's no result to approve.");
+        if ("DISPUTED".equals(m.approval)) throw ApiException.invalidState("This result is disputed. The tournament host must settle it first.");
+        if (!"PENDING".equals(m.approval)) throw ApiException.invalidState("Only pending results can be approved.");
+        if (req != null && req.version() != null && req.version() != m.versionValue()) throw ApiException.versionConflict();
         m.approval = "APPROVED";
         m.approvedBy = CurrentUser.idOrNull();
         m.approvedAt = Instant.now();
         matches.save(m);
         audit.log("RESULT_APPROVED", "MATCH", m.id, l.t.name, l.clan.id, null, null,
                 m.dispute == null ? null : "Dispute: " + m.dispute.reason);
+        events.publishEvent(new MatchResultFinalized(l.t.id, m.id, m.playedAt));
+        return get(m.id);
+    }
+
+    // ---------- void ----------
+
+    /** {@code advance} (HOME or AWAY) is required for knockout ties: that side moves on. */
+    public record VoidRequest(Long version, String reason, String advance) {}
+
+    @Transactional
+    public Dto.MatchDto voidMatch(String matchId, VoidRequest req) {
+        CurrentUser.requireId();
+        Loaded l = load(matchId);
+        Match m = l.m;
+        access.requireManage(l.t, l.clan);
+        if (!"ONGOING".equals(l.t.status)) throw ApiException.invalidState("Matches can only be voided while the tournament is ongoing.");
+        if ("BYE".equals(m.status) || "VOID".equals(m.status)) throw ApiException.invalidState("This match can't be voided.");
+        if (req.version() == null || req.version() != m.versionValue()) throw ApiException.versionConflict();
+        String reason = req.reason() == null ? "" : req.reason().trim();
+        if (reason.isEmpty() || reason.length() > 500) {
+            throw ApiException.unprocessable("VALIDATION_FAILED", "Say why the match is void (up to 500 characters).", "reason");
+        }
+        String advance = null;
+        if ("KNOCKOUT".equals(m.stage)) {
+            if (m.homeEntryId == null || m.awayEntryId == null) throw ApiException.invalidState("Both sides aren't known yet.");
+            if (!"HOME".equals(req.advance()) && !"AWAY".equals(req.advance())) {
+                throw ApiException.unprocessable("VALIDATION_FAILED", "Pick which side goes through.", "advance");
+            }
+            advance = "HOME".equals(req.advance()) ? m.homeEntryId : m.awayEntryId;
+            if (brackets.nextRoundPlayed(m) && !CurrentUser.superAdmin()) {
+                throw ApiException.conflict("NEXT_ROUND_PLAYED", "The next round already has a result. Only the super admin can void this tie.");
+            }
+        }
+        voidInternal(l, m, reason, advance);
+        return get(m.id);
+    }
+
+    /**
+     * Marks a match VOID: no games, no result, counted nowhere. A knockout tie is voided as a whole (all legs) and
+     * {@code advanceEntryId} moves on, carried as a VOID result on the deciding leg so the bracket can place it.
+     */
+    private void voidInternal(Loaded l, Match m, String reason, String advanceEntryId) {
+        Tournament t = l.t;
+        List<Match> toVoid = "KNOCKOUT".equals(m.stage) ? brackets.tie(t.id, m.bracketSlot) : List.of(m);
+        Match deciding = BracketService.deciding(new ArrayList<>(toVoid));
+        Instant now = Instant.now();
+        List<Match> finalize = new ArrayList<>();
+        for (Match x : toVoid) {
+            if ("BYE".equals(x.status)) continue;
+            Map<String, Object> before = x.hasResult() ? snapshot(x) : null;
+            x.status = "VOID";
+            x.games = new ArrayList<>();
+            x.result = null;
+            x.approval = null;
+            x.approvedBy = null;
+            x.approvedAt = null;
+            x.dispute = null;
+            Match.VoidInfo v = new Match.VoidInfo();
+            v.by = CurrentUser.idOrNull();
+            v.reason = reason;
+            v.at = now;
+            x.voided = v;
+            if (advanceEntryId != null && x == deciding) {
+                Match.Result r = new Match.Result();
+                r.winner = advanceEntryId.equals(x.homeEntryId) ? "HOME" : "AWAY";
+                r.winnerEntryId = advanceEntryId;
+                r.decidedBy = "VOID";
+                r.tieBreakNote = reason;
+                x.result = r;
+            }
+            matches.save(x);
+            audit.log("MATCH_VOIDED", "MATCH", x.id, t.name + " " + views.ctx(t, l.clan).label(x), l.clan.id, before,
+                    advanceEntryId == null ? null : Map.of("advances", advanceEntryId), reason);
+            // playedAt stays on the match so Elo replays from the right point; nothing counts from it any more
+            finalize.add(x);
+        }
+        if (advanceEntryId != null && deciding != null) brackets.place(t, deciding);
+        for (Match x : finalize) events.publishEvent(new MatchResultFinalized(t.id, x.id, x.playedAt));
+
+        Set<String> to = new HashSet<>();
+        for (String eid : new String[]{m.homeEntryId, m.awayEntryId}) {
+            if (eid != null) entries.findById(eid).ifPresent(e -> to.addAll(access.entryManagers(e)));
+        }
+        to.remove(CurrentUser.idOrNull());
+        notifications.notify(to, "MATCH_VOIDED", t.name + " " + views.ctx(t, l.clan).label(m) + " was voided: " + reason,
+                TournamentProgress.link(t, l.clan), Map.of("matchId", m.id));
+    }
+
+    // ---------- retiring an entry mid-tournament ----------
+
+    public record RetireRequest(String reason) {}
+
+    /**
+     * An entry leaves an ongoing tournament: its remaining league/group matches are voided (results already played
+     * stand) and its open knockout tie is voided with the opponent going through. A knockout tie whose opponent
+     * isn't known yet stays open; the host voids it once the opponent arrives.
+     */
+    @Transactional
+    public void retire(String tournamentId, String entryId, RetireRequest req) {
+        CurrentUser.requireId();
+        Tournament t = access.load(tournamentId);
+        Clan clan = access.hostClan(t);
+        access.requireManage(t, clan);
+        if (!"ONGOING".equals(t.status)) throw ApiException.invalidState("Entries can only retire while the tournament is ongoing.");
+        Entry e = entries.findById(entryId == null ? "" : entryId).filter(x -> t.id.equals(x.tournamentId))
+                .orElseThrow(() -> ApiException.notFound("Entry"));
+        if (!"ACCEPTED".equals(e.status)) throw ApiException.invalidState("Only entries still in the tournament can retire.");
+        String reason = req == null || req.reason() == null ? "" : req.reason().trim();
+        if (reason.isEmpty() || reason.length() > 500) {
+            throw ApiException.unprocessable("VALIDATION_FAILED", "Say why the entry is leaving (up to 500 characters).", "reason");
+        }
+        Set<String> doneSlots = new HashSet<>();
+        for (Match m : matches.findByTournamentIdOrderByStageAscRoundAscGroupIdAscBracketSlotAscLegAsc(t.id)) {
+            if (!"SCHEDULED".equals(m.status) || m.sideOf(e.id) == null) continue;
+            Loaded l = new Loaded(m, t, clan);
+            if ("KNOCKOUT".equals(m.stage)) {
+                if (m.homeEntryId == null || m.awayEntryId == null || !doneSlots.add(m.bracketSlot)) continue;
+                String opponent = e.id.equals(m.homeEntryId) ? m.awayEntryId : m.homeEntryId;
+                voidInternal(l, m, "Retired: " + reason, opponent);
+            } else {
+                voidInternal(l, m, "Retired: " + reason, null);
+            }
+        }
+        Entry fresh = entries.findById(e.id).orElse(e);
+        fresh.status = "WITHDRAWN";
+        entries.save(fresh);
+        audit.log("ENTRY_RETIRED", "ENTRY", e.id, t.name + ": " + e.displayName, clan.id, null, null, reason);
+    }
+
+    // ---------- scheduling ----------
+
+    /** {@code scheduledAt} null clears the agreed kick-off time. */
+    public record ScheduleRequest(Long version, Instant scheduledAt) {}
+
+    @Transactional
+    public Dto.MatchDto schedule(String matchId, ScheduleRequest req) {
+        String uid = CurrentUser.requireId();
+        Loaded l = load(matchId);
+        Match m = l.m;
+        Tournament t = l.t;
+        if (!"ONGOING".equals(t.status) || !"SCHEDULED".equals(m.status)) throw ApiException.invalidState("This match can't be scheduled now.");
+        if (m.homeEntryId == null || m.awayEntryId == null) throw ApiException.invalidState("Both sides aren't known yet.");
+        Entry home = entries.findById(m.homeEntryId).orElseThrow(() -> ApiException.notFound("Entry"));
+        Entry away = entries.findById(m.awayEntryId).orElseThrow(() -> ApiException.notFound("Entry"));
+        boolean host = access.canManage(t, l.clan);
+        boolean managesHome = access.managesEntry(home), managesAway = access.managesEntry(away);
+        if (!host && !managesHome && !managesAway) throw ApiException.forbidden("Only either side's captains or admins, or the host, can set the kick-off time.");
+        if (req.version() == null || req.version() != m.versionValue()) throw ApiException.versionConflict();
+        Instant at = req.scheduledAt();
+        if (at != null) {
+            if (at.isBefore(Instant.now())) throw ApiException.unprocessable("VALIDATION_FAILED", "Pick a time in the future.", "scheduledAt");
+            if (at.isAfter(Instant.now().plus(java.time.Duration.ofDays(365)))) {
+                throw ApiException.unprocessable("VALIDATION_FAILED", "Pick a time within the next year.", "scheduledAt");
+            }
+        }
+        m.scheduledAt = at;
+        m.scheduledBy = at == null ? null : uid;
+        m.kickoffReminderSent = false;
+        matches.save(m);
+
+        String label = t.name + " " + views.ctx(t, l.clan).label(m);
+        Set<String> to = new HashSet<>(access.entryManagers(home));
+        to.addAll(access.entryManagers(away));
+        to.remove(uid);
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("matchId", m.id);
+        if (at != null) payload.put("scheduledAt", at.toString());
+        notifications.notify(to, "MATCH_SCHEDULED",
+                at == null ? "Kick-off time cleared for " + label : "Kick-off time set for " + label,
+                matchLink(l, m), payload);
         return get(m.id);
     }
 }

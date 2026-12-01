@@ -15,8 +15,11 @@ import java.time.Instant;
 import java.util.Locale;
 
 /**
- * The single super admin comes from SUPER_ADMIN_USERNAME. No endpoint can grant the role; on every start the
- * role is (re)applied to that username and removed from anyone else.
+ * The single super admin comes from SUPER_ADMIN_USERNAME. No endpoint can grant the role. Sign-up, Google sign-in
+ * and username changes all refuse that username, so the only way to get the account is for this bootstrap to
+ * create it (from the super_admin_password secret), which marks it with {@code superAdminAccount}. On every start
+ * the role goes to that marked account only and is removed from anyone else. An account that merely holds the
+ * username (for example one registered before this rule existed) is never promoted.
  */
 @Component
 public class SuperAdminBootstrap {
@@ -56,10 +59,17 @@ public class SuperAdminBootstrap {
             admin.passwordHash = encoder.encode(props.superAdmin().password());
             admin.profileCompleted = true;
             admin.createdAt = Instant.now();
+            admin.superAdminAccount = true;
             log.info("Created super admin account '{}'", username);
         }
+        if (admin != null && !admin.superAdminAccount) {
+            log.error("An account named '{}' exists but was not created by the super admin bootstrap. It will not get "
+                    + "the SUPER_ADMIN role. Rename or remove that account, or choose another SUPER_ADMIN_USERNAME.", username);
+            admin = null;
+        }
+        String keepId = admin == null ? null : admin.id;
         for (User u : users.findByGlobalRole("SUPER_ADMIN")) {
-            if (!u.usernameLower.equals(lower)) {
+            if (keepId == null || !u.id.equals(keepId)) {
                 u.globalRole = "PLAYER";
                 users.save(u);
             }
@@ -67,8 +77,9 @@ public class SuperAdminBootstrap {
         if (admin != null) {
             admin.globalRole = "SUPER_ADMIN";
             users.save(admin);
-        } else {
-            log.warn("Super admin '{}' has no account yet; the role applies once they sign up and the API restarts.", username);
+        } else if (props.superAdmin().password() == null || props.superAdmin().password().isBlank()) {
+            log.warn("Super admin '{}' has no account. Put a password in secrets/super_admin_password and restart the "
+                    + "API to create it.", username);
         }
     }
 }

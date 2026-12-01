@@ -1,6 +1,6 @@
 # ClanArena stack: nginx (static app + proxy), Spring Boot API, MongoDB replica set, MinIO.
 # First run:  ./scripts/init-secrets.sh  (or scripts\init-secrets.ps1), copy .env.example to .env, then
-#             docker compose build && docker compose up -d
+#             (create .env as described in README.md), then docker compose build && docker compose up -d
 services:
   nginx:
     build:
@@ -41,9 +41,9 @@ services:
       MINIO_BUCKET: clanarena-media
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
-    # Files under /run/secrets become properties: jwt_secret, google_client_secret, smtp_password,
-    # minio_password, super_admin_password.
-    secrets: [jwt_secret, google_client_secret, smtp_password, minio_password, super_admin_password]
+    # Files under /run/secrets become properties: jwt_secret, jwt_previous_secrets, google_client_secret,
+    # smtp_password, minio_password, super_admin_password.
+    secrets: [jwt_secret, jwt_previous_secrets, google_client_secret, smtp_password, minio_password, super_admin_password]
     depends_on:
       mongo:
         condition: service_healthy
@@ -81,12 +81,28 @@ services:
     volumes: ["minio-data:/data"]
     restart: unless-stopped
 
+  # Optional metrics and alert rules: docker compose --profile monitoring up -d
+  # Prometheus UI is bound to localhost only (http://127.0.0.1:9090); it scrapes api:8080/actuator/prometheus.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: [monitoring]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    depends_on: [api]
+    restart: unless-stopped
+
 volumes:
   mongo-data: {}
   minio-data: {}
+  prometheus-data: {}
 
 secrets:
   jwt_secret: { file: ./secrets/jwt_secret }
+  jwt_previous_secrets: { file: ./secrets/jwt_previous_secrets }
   google_client_secret: { file: ./secrets/google_client_secret }
   smtp_password: { file: ./secrets/smtp_password }
   minio_password: { file: ./secrets/minio_password }

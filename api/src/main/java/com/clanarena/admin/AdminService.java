@@ -250,10 +250,12 @@ public class AdminService {
     public PageResponse<Dto.AdminResultRow> results(String approval, Integer page, Integer size) {
         CurrentUser.requireSuperAdmin();
         int p = PageResponse.clampPage(page), s = PageResponse.clampSize(size);
-        String a = approval == null || approval.isBlank() ? "DISPUTED" : approval;
+        // pending results are the approval queue; disputed ones wait on the host and are listed for visibility
+        String a = approval == null || approval.isBlank() ? "PENDING" : approval;
         Query q = Query.query(Criteria.where("approval").is(a).and("status").in("COMPLETED", "WALKOVER"));
         long total = mongo.count(q, Match.class);
-        q.with(Sort.by(Sort.Direction.DESC, "recordedAt")).skip((long) p * s).limit(s);
+        // oldest first: results are approved in the order they were played
+        q.with(Sort.by(Sort.Direction.ASC, "playedAt", "recordedAt")).skip((long) p * s).limit(s);
         List<Dto.AdminResultRow> rows = new ArrayList<>();
         Map<String, TournamentViews.Ctx> ctxs = new HashMap<>();
         for (Match m : mongo.find(q, Match.class)) {
@@ -288,7 +290,8 @@ public class AdminService {
 
     public void recomputeRatings() {
         CurrentUser.requireSuperAdmin();
-        elo.replayFrom(Instant.EPOCH);
+        // runs on the Elo worker thread, after any replay already in progress
+        elo.requestReplay(Instant.EPOCH);
         audit.log("RATINGS_RECOMPUTED", "SYSTEM", "ratings", "Full Elo recompute", null, null, null, null);
     }
 

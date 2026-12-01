@@ -58,7 +58,17 @@ export function StatusPill({ status }: { status: TournamentStatus | EntryStatus 
 export function ApprovalBadge({ approval }: { approval: ResultApproval | null }) {
   if (!approval) return null;
   const label = approval === 'PENDING' ? 'Awaiting approval' : approval === 'DISPUTED' ? 'Disputed' : 'Approved';
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLE[approval]}`}>{label}</span>;
+  const hint =
+    approval === 'APPROVED'
+      ? 'Counted in standings and Elo'
+      : approval === 'DISPUTED'
+        ? 'Not counted yet: the tournament host settles the dispute, then the super admin approves'
+        : 'Not counted in standings or Elo until the super admin approves it';
+  return (
+    <span title={hint} className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLE[approval]}`}>
+      {label}
+    </span>
+  );
 }
 
 export function ProvisionalTag() {

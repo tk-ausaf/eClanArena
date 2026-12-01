@@ -27,6 +27,7 @@ import { TournamentListPage } from '../pages/TournamentListPage';
 import { CreateTournamentPage } from '../pages/CreateTournamentPage';
 import { TournamentPage } from '../pages/TournamentPage';
 import { TournamentAdminPage } from '../pages/TournamentAdminPage';
+import { EditTournamentPage } from '../pages/EditTournamentPage';
 import { LineupPage } from '../pages/LineupPage';
 import { RecordResultPage } from '../pages/RecordResultPage';
 import { AdminClansPage } from '../pages/AdminClansPage';
@@ -85,6 +86,7 @@ export const router = createBrowserRouter([
           { path: 'tournaments/new', element: authed(<CreateTournamentPage />) }, // T2
           { path: 'tournaments/:t', element: <TournamentPage /> }, // T3
           { path: 'tournaments/:t/admin', element: authed(<TournamentAdminPage />) }, // T4
+          { path: 'tournaments/:t/edit', element: authed(<EditTournamentPage />) }, // T4b: edit settings before the lock
           { path: 'tournaments/:t/matches/:matchId/lineup', element: authed(<LineupPage />) }, // T5
           { path: 'tournaments/:t/matches/:matchId/result', element: authed(<RecordResultPage />) }, // T6
           { path: '*', element: <NotFoundPage /> },

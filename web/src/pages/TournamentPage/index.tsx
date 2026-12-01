@@ -153,6 +153,10 @@ export function TournamentPage() {
   tabs.push({ value: 'rules', label: 'Rules' });
 
   const mm = o.myMatch;
+  // league/group results recorded but not yet approved by the super admin aren't in the tables
+  const awaiting = o.rounds
+    .flatMap((b) => b.matches)
+    .filter((m) => (m.stage === 'LEAGUE' || m.stage === 'GROUP') && m.result && m.status !== 'VOID' && m.status !== 'BYE' && m.approval !== 'APPROVED').length;
   const canEnter = !!me && t.status === 'REGISTRATION' && (t.canEnter ?? true) && !t.myEntry;
 
   return (
@@ -198,6 +202,11 @@ export function TournamentPage() {
               Admin
             </Link>
           ) : null}
+          {t.canManage && (t.status === 'DRAFT' || t.status === 'REGISTRATION') ? (
+            <Link className="btn" to={`${base}/edit`}>
+              Edit
+            </Link>
+          ) : null}
           <button className="btn" onClick={share}>
             Share
           </button>
@@ -213,7 +222,8 @@ export function TournamentPage() {
             <span>
               {mm.match.home?.displayName ?? 'TBD'} vs {mm.match.away?.displayName ?? 'TBD'}
             </span>
-            {mm.match.deadline ? <span className="ml-auto text-site-muted">Deadline {formatDateTime(mm.match.deadline, tz)}</span> : null}
+            {mm.match.scheduledAt ? <span className="ml-auto font-semibold">Kick-off {formatDateTime(mm.match.scheduledAt, tz)}</span> : null}
+            {mm.match.deadline ? <span className={`${mm.match.scheduledAt ? '' : 'ml-auto '}text-site-muted`}>Deadline {formatDateTime(mm.match.deadline, tz)}</span> : null}
           </div>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>
@@ -242,6 +252,11 @@ export function TournamentPage() {
             <EmptyState>Standings appear once fixtures are generated.</EmptyState>
           ) : (
             <div className="card space-y-5">
+              {awaiting > 0 ? (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {awaiting} {awaiting === 1 ? 'result is' : 'results are'} awaiting approval and not counted in the table yet.
+                </p>
+              ) : null}
               {t.canManage ? (
                 <div className="flex justify-end">
                   <button className="btn" onClick={() => setStandingsPanel(true)}>

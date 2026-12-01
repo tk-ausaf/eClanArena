@@ -8,7 +8,7 @@ import com.clanarena.leaderboard.StandingsService;
 import com.clanarena.notification.NotificationService;
 import com.clanarena.results.BracketService;
 import com.clanarena.results.Match;
-import com.clanarena.results.MatchResultRecorded;
+import com.clanarena.results.MatchResultFinalized;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -52,9 +52,13 @@ public class TournamentProgress {
         this.mongo = mongo;
     }
 
+    /**
+     * Runs when a result starts or stops counting. The knockout draw waits until every group match is approved
+     * (or void), and completion until the league is fully approved or the final is approved.
+     */
     @EventListener
     @Order(40)
-    public void onResult(MatchResultRecorded e) {
+    public void onFinalized(MatchResultFinalized e) {
         Tournament t = tournaments.findById(e.tournamentId()).orElse(null);
         if (t == null || !("ONGOING".equals(t.status) || "COMPLETED".equals(t.status))) return;
         List<Match> all = matches.findByTournamentIdOrderByStageAscRoundAscGroupIdAscBracketSlotAscLegAsc(t.id);
@@ -67,7 +71,7 @@ public class TournamentProgress {
     }
 
     private static boolean settled(Match m) {
-        return m.hasResult() || "VOID".equals(m.status);
+        return m.settled();
     }
 
     private void generateKnockout(Tournament t) {
@@ -114,7 +118,9 @@ public class TournamentProgress {
             List<Match> fin = all.stream().filter(m -> finalSlot.equals(m.bracketSlot)).toList();
             Match decider = BracketService.deciding(new ArrayList<>(fin.stream()
                     .sorted(java.util.Comparator.comparingInt(m -> m.leg)).toList()));
-            done = decider != null && decider.hasResult() && decider.result != null && decider.result.winnerEntryId != null;
+            // a voided final still names who goes through; otherwise the final's result must be approved
+            done = decider != null && decider.settled() && !"BYE".equals(decider.status)
+                    && decider.result != null && decider.result.winnerEntryId != null;
             if (done) {
                 winner = decider.result.winnerEntryId;
                 runnerUp = winner.equals(decider.homeEntryId) ? decider.awayEntryId : decider.homeEntryId;

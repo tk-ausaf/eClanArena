@@ -3,6 +3,7 @@ package com.clanarena.notification;
 import com.clanarena.auth.CurrentUser;
 import com.clanarena.common.ApiException;
 import com.clanarena.common.Dto;
+import com.clanarena.common.Ids;
 import com.clanarena.common.PageResponse;
 import com.clanarena.common.Repos;
 import com.clanarena.config.AppProperties;
@@ -13,11 +14,16 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * In-app feed for every event, plus email for the events a player must act on (section 14).
@@ -31,37 +37,69 @@ public class NotificationService {
     private final Repos.UserRepo users;
     private final EmailQueue email;
     private final AppProperties props;
+    private final NotificationStream stream;
 
     public NotificationService(MongoTemplate mongo, Repos.NotificationRepo repo, Repos.UserRepo users, EmailQueue email,
-                               AppProperties props) {
+                               AppProperties props, NotificationStream stream) {
         this.mongo = mongo;
         this.repo = repo;
         this.users = users;
         this.email = email;
         this.props = props;
+        this.stream = stream;
     }
 
+    /**
+     * Same notification for many users: one insert for the feed, one query for the recipients, one insert for the
+     * emails, then a live push to any open notification streams (after commit when inside a transaction).
+     */
     public void notify(Collection<String> userIds, String type, String text, String link, Map<String, Object> payload) {
-        for (String uid : new LinkedHashSet<>(userIds)) {
-            if (uid == null) continue;
+        Set<String> ids = new LinkedHashSet<>();
+        for (String uid : userIds) if (Ids.valid(uid)) ids.add(uid);
+        if (ids.isEmpty()) return;
+        Instant now = Instant.now();
+        List<Notification> batch = new ArrayList<>();
+        for (String uid : ids) {
             Notification n = new Notification();
             n.userId = uid;
             n.type = type;
             n.text = text;
             n.link = link;
             n.payload = payload;
-            n.createdAt = Instant.now();
-            repo.save(n);
-            users.findById(uid).ifPresent(u -> maybeEmail(u, type, text, link));
+            n.createdAt = now;
+            batch.add(n);
         }
+        List<Notification> saved = new ArrayList<>(mongo.insertAll(batch));
+
+        List<EmailQueue.Mail> mails = new ArrayList<>();
+        for (User u : users.findByIdIn(ids)) {
+            EmailQueue.Mail m = emailFor(u, type, text, link);
+            if (m != null) mails.add(m);
+        }
+        email.enqueueAll(mails);
+
+        afterCommit(() -> stream.pushNew(saved));
     }
 
     public void notifyOne(String userId, String type, String text, String link, Map<String, Object> payload) {
-        notify(java.util.List.of(userId), type, text, link, payload);
+        if (userId != null) notify(List.of(userId), type, text, link, payload);
     }
 
-    private void maybeEmail(User u, String type, String text, String link) {
-        if (u.email == null || !"ACTIVE".equals(u.status)) return;
+    private static void afterCommit(Runnable r) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    r.run();
+                }
+            });
+        } else {
+            r.run();
+        }
+    }
+
+    private EmailQueue.Mail emailFor(User u, String type, String text, String link) {
+        if (u.email == null || !"ACTIVE".equals(u.status)) return null;
         User.NotificationPrefs p = u.notificationPrefs == null ? new User.NotificationPrefs() : u.notificationPrefs;
         boolean send = switch (type) {
             case "JOIN_REQUEST_RECEIVED", "LINEUP_DUE" -> true;
@@ -70,9 +108,9 @@ public class NotificationService {
             case "RESULT_RECORDED", "RESULT_EDITED" -> p.resultsRecorded;
             default -> false;
         };
-        if (!send) return;
+        if (!send) return null;
         String url = link == null ? props.baseUrl() : props.baseUrl() + link;
-        email.enqueue(u.email, props.brandName() + ": " + text, text + "\n\n" + url + "\n\n"
+        return new EmailQueue.Mail(u.email, props.brandName() + ": " + text, text + "\n\n" + url + "\n\n"
                 + "You can change email alerts in Settings.");
     }
 
@@ -102,6 +140,7 @@ public class NotificationService {
         String uid = CurrentUser.requireId();
         mongo.updateMulti(Query.query(Criteria.where("userId").is(uid).and("read").is(false)),
                 Update.update("read", true), Notification.class);
+        stream.pushUnread(uid); // keeps the badge in the user's other tabs in sync
     }
 
     public void markRead(String id) {
@@ -109,6 +148,7 @@ public class NotificationService {
         var r = mongo.updateFirst(Query.query(Criteria.where("_id").is(id).and("userId").is(uid)),
                 Update.update("read", true), Notification.class);
         if (r.getMatchedCount() == 0) throw ApiException.notFound("Notification");
+        stream.pushUnread(uid);
     }
 
     static Dto.NotificationDto dto(Notification n) {

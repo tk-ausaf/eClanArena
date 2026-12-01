@@ -2,7 +2,7 @@ package com.clanarena.leaderboard;
 
 import com.clanarena.common.Repos;
 import com.clanarena.results.Match;
-import com.clanarena.results.MatchResultRecorded;
+import com.clanarena.results.MatchResultFinalized;
 import com.clanarena.tournament.Entry;
 import com.clanarena.tournament.Tournament;
 import org.springframework.context.event.EventListener;
@@ -24,7 +24,8 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * League and group tables, cached in the standings collection and rebuilt from matches on every result.
+ * League and group tables, cached in the standings collection and rebuilt from approved results whenever one starts
+ * or stops counting (approval, edit of an approved result, void).
  * Order: points, head-to-head points among the tied, games difference, goal difference, goals scored, name.
  */
 @Service
@@ -42,17 +43,26 @@ public class StandingsService {
         this.mongo = mongo;
     }
 
+    /** Tables count approved results only, so they follow approvals, approved edits and voids. */
     @EventListener
     @Order(20)
-    public void onResult(MatchResultRecorded e) {
+    public void onFinalized(MatchResultFinalized e) {
         tournaments.findById(e.tournamentId()).ifPresent(this::recompute);
     }
 
     public void recompute(Tournament t) {
         if ("KNOCKOUT".equals(t.structure)) return;
-        List<Match> all = matches.findByTournamentIdOrderByStageAscRoundAscGroupIdAscBracketSlotAscLegAsc(t.id).stream()
+        List<Match> stageMatches = matches.findByTournamentIdOrderByStageAscRoundAscGroupIdAscBracketSlotAscLegAsc(t.id).stream()
                 .filter(m -> "LEAGUE".equals(m.stage) || "GROUP".equals(m.stage)).toList();
-        List<Entry> es = entries.findByTournamentIdAndStatusIn(t.id, Set.of("ACCEPTED", "ELIMINATED"));
+        List<Match> all = stageMatches.stream().filter(Match::counts).toList();
+        // entries that retired mid-tournament keep their row so results already played against them still stand
+        Set<String> inMatches = new java.util.HashSet<>();
+        stageMatches.forEach(m -> {
+            if (m.homeEntryId != null) inMatches.add(m.homeEntryId);
+            if (m.awayEntryId != null) inMatches.add(m.awayEntryId);
+        });
+        List<Entry> es = entries.findByTournamentIdAndStatusIn(t.id, Set.of("ACCEPTED", "ELIMINATED", "WITHDRAWN")).stream()
+                .filter(x -> !"WITHDRAWN".equals(x.status) || inMatches.contains(x.id)).toList();
         Map<String, String> nameOf = new HashMap<>();
         es.forEach(x -> nameOf.put(x.id, x.displayName));
 

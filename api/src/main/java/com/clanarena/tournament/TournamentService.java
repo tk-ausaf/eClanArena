@@ -171,8 +171,18 @@ public class TournamentService {
         if (!"DRAFT".equals(t.status) && in.participantType() != null && !in.participantType().equals(t.participantType)) {
             throw ApiException.invalidState("Participant type can only change while the tournament is a draft.");
         }
+        Set<String> invitedBefore = new HashSet<>();
+        t.invited.forEach(i -> invitedBefore.add(i.type + ":" + i.refId));
         apply(t, clan, in, false);
+        long live = entries.countByTournamentIdAndStatusIn(t.id, LIVE_ENTRY);
+        if (t.maxEntries < live) {
+            throw ApiException.unprocessable("VALIDATION_FAILED", "Max entries can't be below the " + live + " entries already in.", "maxEntries");
+        }
         tournaments.save(t);
+        if ("REGISTRATION".equals(t.status)) {
+            // drafts notify everyone on publish; once registration is open only newly added invitees hear about it
+            notifyInvites(t, clan, t.invited.stream().filter(i -> !invitedBefore.contains(i.type + ":" + i.refId)).toList());
+        }
         return views.full(views.ctx(t, clan), canEnter(t, clan));
     }
 
@@ -258,15 +268,32 @@ public class TournamentService {
             t.hostIds = hosts;
         }
         if (in.invited() != null) {
+            if (in.invited().size() > 256) throw ApiException.unprocessable("VALIDATION_FAILED", "Too many invites.", "invited");
             List<Tournament.Invite> inv = new ArrayList<>();
-            for (InviteInput i : in.invited()) {
-                if (i == null || i.refId() == null) continue;
+            Set<String> seen = new HashSet<>();
+            for (int n = 0; n < in.invited().size(); n++) {
+                InviteInput i = in.invited().get(n);
+                if (i == null || i.refId() == null || !seen.add(i.refId())) continue;
                 String type = i.type() == null ? t.participantType : i.type();
                 if (!type.equals(t.participantType)) throw ApiException.unprocessable("VALIDATION_FAILED", "Invites must match the participant type.", "invited");
+                // invites may name players, clans or subteams from any clan, but they must exist and be active
+                if (!inviteTargetExists(type, i.refId())) {
+                    throw ApiException.unprocessable("VALIDATION_FAILED", "An invited " + type.toLowerCase() + " no longer exists.", "invited[" + n + "]");
+                }
                 inv.add(new Tournament.Invite(type, i.refId()));
             }
             t.invited = inv;
         }
+    }
+
+    private boolean inviteTargetExists(String type, String refId) {
+        return switch (type) {
+            case "PLAYER" -> users.findById(refId).map(u -> "ACTIVE".equals(u.status)).orElse(false);
+            case "CLAN" -> clans.findById(refId).map(Clan::active).orElse(false);
+            case "SUBTEAM" -> subteams.findById(refId)
+                    .flatMap(st -> clans.findById(st.clanId)).map(Clan::active).orElse(false);
+            default -> false;
+        };
     }
 
     private static String oneOf(String v, Set<String> allowed, String path) {

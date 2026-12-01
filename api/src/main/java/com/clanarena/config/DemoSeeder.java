@@ -7,6 +7,7 @@ import com.clanarena.fixtures.FixtureService;
 import com.clanarena.membership.Membership;
 import com.clanarena.results.Match;
 import com.clanarena.results.MatchResolver;
+import com.clanarena.results.MatchResultFinalized;
 import com.clanarena.results.MatchResultRecorded;
 import com.clanarena.subteam.Subteam;
 import com.clanarena.tournament.Entry;
@@ -74,7 +75,13 @@ public class DemoSeeder {
     @EventListener(ApplicationReadyEvent.class)
     @Order(20)
     public void seed() {
-        if (!props.seed() || clans.count() > 0) return;
+        if (!props.seed()) return;
+        if (props.looksLikeProduction() && !"true".equalsIgnoreCase(env.getProperty("SEED_ALLOW_PUBLIC_HOST"))) {
+            log.error("SEED_DEMO_DATA is ignored because PUBLIC_URL ({}) is a public https site. Demo accounts share a "
+                    + "known password. Set SEED_ALLOW_PUBLIC_HOST=true only for a throwaway staging host.", props.baseUrl());
+            return;
+        }
+        if (clans.count() > 0) return;
         log.warn("Seeding demo data (SEED_DEMO_DATA=true)");
         String hash = encoder.encode(env.getProperty("SEED_PASSWORD", "demo1234"));
         List<ClanSeed> seeds = List.of(
@@ -199,10 +206,12 @@ public class DemoSeeder {
             m.recordedBy = tr.get(1).id;
             m.recordedAt = played;
             m.playedAt = played;
-            m.approval = "PENDING";
+            // demo results are pre-approved so tables and ratings show something straight away
+            m.approval = "APPROVED";
             matches.save(m);
             played = played.plusSeconds(60);
             events.publishEvent(new MatchResultRecorded(t.id, m.id, false, m.playedAt, false));
+            events.publishEvent(new MatchResultFinalized(t.id, m.id, m.playedAt));
         }
 
         // Sunday Solo: single player knockout, registration open

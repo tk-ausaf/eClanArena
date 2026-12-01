@@ -75,6 +75,7 @@ function ResultForm({ t, m, base }: { t: Tournament; m: Match; base: string }) {
   const away = m.away as EntryRef;
   const single = t.participantType === 'PLAYER';
   const isEdit = !!m.result;
+  const disputed = m.approval === 'DISPUTED';
   const knockout = m.stage === 'KNOCKOUT';
   const tieBreakApplies = knockout && (t.matchFormat.legs === 1 || m.leg === 2);
 
@@ -217,6 +218,13 @@ function ResultForm({ t, m, base }: { t: Tournament; m: Match; base: string }) {
       </h2>
       {!single ? <p className="text-sm text-site-muted">Pick who played each game. Subs can replace starters.</p> : null}
 
+      {disputed && m.dispute ? (
+        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+          <b>Disputed by {m.dispute.by.displayName}:</b> “{m.dispute.reason}”
+          <div className="mt-1 text-xs">Saving corrected scores settles the dispute; your reason is shown to both sides.</div>
+        </div>
+      ) : null}
+
       {isEdit && m.result ? (
         <div className="mt-3 rounded-lg bg-gray-50 p-3 text-sm">
           <div className="font-medium">
@@ -308,7 +316,7 @@ function ResultForm({ t, m, base }: { t: Tournament; m: Match; base: string }) {
 
       {isEdit ? (
         <label className="mt-4 block">
-          <span className="label">Reason for the edit</span>
+          <span className="label">{disputed ? 'How the dispute was settled' : 'Reason for the edit'}</span>
           <input className="input" value={editReason} onChange={(e) => setEditReason(e.target.value)} placeholder="Score typo in game 2" />
           {tried && needsReason && !isWalkover ? <p className="field-error">A reason is required; it is stored in the audit log.</p> : null}
         </label>
@@ -325,9 +333,11 @@ function ResultForm({ t, m, base }: { t: Tournament; m: Match; base: string }) {
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-site-muted">
-          {isWalkover
-            ? 'Saving updates standings and notifies both sides.'
-            : `Saving updates standings${t.rated ? ` and Elo for ${ratedPlayers} players` : ''} and notifies both sides.`}
+          {isSuperAdmin
+            ? isWalkover
+              ? 'Saving updates standings and notifies both sides.'
+              : `Saving updates standings${t.rated ? ` and Elo for ${ratedPlayers} players` : ''} and notifies both sides.`
+            : `Saving notifies both sides${knockout ? ' and moves the winner on in the bracket' : ''}. Standings${t.rated && !isWalkover ? ` and Elo for ${ratedPlayers} players` : ''} update once the super admin approves the result.`}
         </p>
         <div className="flex gap-2">
           <Link to={base} className="btn">

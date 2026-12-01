@@ -1,0 +1,63 @@
+#!/bin/sh
+# Runs the Maven version pinned in .mvn/wrapper/maven-wrapper.properties without a local Maven install.
+# The distribution comes from the internal registry ($MAVEN_REGISTRY_URL, optional MAVEN_REGISTRY_USER and
+# MAVEN_REGISTRY_PASSWORD) and is cached under ~/.m2/wrapper/clanarena/. Needs a JDK 21 on PATH or JAVA_HOME.
+set -eu
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+props="$here/.mvn/wrapper/maven-wrapper.properties"
+
+prop() {
+  sed -n "s/^$1=//p" "$props" | tr -d '\r' | head -n 1
+}
+
+version=$(prop mavenVersion)
+sha=$(prop sha512TarGz)
+if [ -z "$version" ]; then
+  echo "mvnw: mavenVersion is missing from $props" >&2
+  exit 1
+fi
+
+home_dir="${HOME}/.m2/wrapper/clanarena/apache-maven-$version"
+if [ ! -x "$home_dir/bin/mvn" ]; then
+  if [ -z "${MAVEN_REGISTRY_URL:-}" ]; then
+    echo "mvnw: set MAVEN_REGISTRY_URL to the internal Maven registry to download Maven $version" >&2
+    exit 1
+  fi
+  base=${MAVEN_REGISTRY_URL%/}
+  url="$base/org/apache/maven/apache-maven/$version/apache-maven-$version-bin.tar.gz"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  echo "mvnw: downloading Maven $version from the internal registry" >&2
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "${MAVEN_REGISTRY_USER:-}" ]; then
+      curl -fsSL -u "$MAVEN_REGISTRY_USER:${MAVEN_REGISTRY_PASSWORD:-}" -o "$work/maven.tar.gz" "$url"
+    else
+      curl -fsSL -o "$work/maven.tar.gz" "$url"
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if [ -n "${MAVEN_REGISTRY_USER:-}" ]; then
+      wget -q --user="$MAVEN_REGISTRY_USER" --password="${MAVEN_REGISTRY_PASSWORD:-}" -O "$work/maven.tar.gz" "$url"
+    else
+      wget -q -O "$work/maven.tar.gz" "$url"
+    fi
+  else
+    echo "mvnw: curl or wget is required" >&2
+    exit 1
+  fi
+  if [ -n "$sha" ]; then
+    actual=$(sha512sum "$work/maven.tar.gz" | cut -d ' ' -f 1)
+    if [ "$actual" != "$sha" ]; then
+      echo "mvnw: checksum mismatch for $url" >&2
+      exit 1
+    fi
+  fi
+  mkdir -p "$work/x"
+  tar -xzf "$work/maven.tar.gz" -C "$work/x"
+  mkdir -p "$(dirname "$home_dir")"
+  rm -rf "$home_dir"
+  mv "$work/x/apache-maven-$version" "$home_dir"
+fi
+
+cd "$here"
+exec "$home_dir/bin/mvn" "$@"

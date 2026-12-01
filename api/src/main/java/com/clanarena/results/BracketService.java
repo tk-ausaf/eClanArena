@@ -4,6 +4,7 @@ import com.clanarena.common.Repos;
 import com.clanarena.fixtures.FixtureService;
 import com.clanarena.tournament.Entry;
 import com.clanarena.tournament.Tournament;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
@@ -19,11 +20,19 @@ public class BracketService {
     private final Repos.MatchRepo matches;
     private final Repos.TournamentRepo tournaments;
     private final Repos.EntryRepo entries;
+    private final ApplicationEventPublisher events;
 
-    public BracketService(Repos.MatchRepo matches, Repos.TournamentRepo tournaments, Repos.EntryRepo entries) {
+    public BracketService(Repos.MatchRepo matches, Repos.TournamentRepo tournaments, Repos.EntryRepo entries,
+                          ApplicationEventPublisher events) {
         this.matches = matches;
         this.tournaments = tournaments;
         this.entries = entries;
+        this.events = events;
+    }
+
+    /** A voided tie still has an occupant moving on, so it counts as decided like a played one. */
+    private static boolean decided(Match m) {
+        return m.hasResult() || "VOID".equals(m.status);
     }
 
     public List<Match> tie(String tournamentId, String slot) {
@@ -46,7 +55,7 @@ public class BracketService {
     /** True when the tie after this one already has a played result. */
     public boolean nextRoundPlayed(Match m) {
         if (!"KNOCKOUT".equals(m.stage) || m.nextSlot == null) return false;
-        return tie(m.tournamentId, m.nextSlot).stream().anyMatch(x -> x.hasResult() && !"BYE".equals(x.status));
+        return tie(m.tournamentId, m.nextSlot).stream().anyMatch(x -> decided(x) && !"BYE".equals(x.status));
     }
 
     @EventListener
@@ -74,7 +83,7 @@ public class BracketService {
             if (Objects.equals(current, winner)) continue;
             if (home) next.homeEntryId = winner;
             else next.awayEntryId = winner;
-            if (next.hasResult()) clear(t, next);
+            if (decided(next)) clear(t, next);
             // a fresh pairing needs fresh lineups for the changed side
             if (home) next.lineups.home = null;
             else next.lineups.away = null;
@@ -85,23 +94,31 @@ public class BracketService {
     /** Removes a result that no longer stands and cascades down the bracket. */
     private void clear(Tournament t, Match m) {
         String oldWinner = m.result == null ? null : m.result.winnerEntryId;
+        boolean counted = m.counts();
+        java.time.Instant playedAt = m.playedAt;
         m.status = "SCHEDULED";
         m.result = null;
         m.games = new ArrayList<>();
         m.approval = null;
+        m.approvedBy = null;
+        m.approvedAt = null;
         m.dispute = null;
+        m.voided = null;
         m.recordedAt = null;
         m.recordedBy = null;
+        m.playedAt = null;
         if (m.nextSlot != null && oldWinner != null) {
             for (Match next : tie(t.id, m.nextSlot)) {
                 boolean home = "HOME".equals(m.nextSide) == (next.leg == 1);
                 if (home && oldWinner.equals(next.homeEntryId)) next.homeEntryId = null;
                 if (!home && oldWinner.equals(next.awayEntryId)) next.awayEntryId = null;
-                if (next.hasResult()) clear(t, next);
+                if (decided(next)) clear(t, next);
                 matches.save(next);
             }
             setStatus(oldWinner, "ACCEPTED");
         }
+        // an approved result that no longer stands must leave Elo and progress too
+        if (counted) events.publishEvent(new MatchResultFinalized(t.id, m.id, playedAt));
     }
 
     /** At lock time: move every round-one bye straight into round two. */

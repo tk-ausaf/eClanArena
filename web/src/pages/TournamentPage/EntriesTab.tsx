@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useSetRoster, useWithdrawEntry } from '../../api/hooks';
+import { useRetireEntry, useSetRoster, useWithdrawEntry } from '../../api/hooks';
 import type { Entry, Tournament, UserLite } from '../../api/types';
 import { ClanCrest } from '../../components/ClanCrest';
 import { StatusPill } from '../../components/badges';
@@ -36,10 +36,38 @@ function RosterModal({ tournament, entry, onClose }: { tournament: Tournament; e
   );
 }
 
+/** Host: an entry leaves mid-tournament. Its open matches are voided; results already played stand. */
+function RetireModal({ tournament, entry, onClose }: { tournament: Tournament; entry: Entry; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const retire = useRetireEntry(tournament.id);
+  return (
+    <Modal open onClose={onClose} title={`Retire ${entry.displayName}?`}>
+      <p className="mb-2 text-sm text-site-muted">
+        Their remaining matches are voided. Results already played stand. In a knockout, their opponent goes through.
+      </p>
+      <textarea className="input h-20" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason, e.g. left the clan" />
+      <ProblemMessage error={retire.error} className="mt-2" />
+      <div className="mt-3 flex justify-end gap-2">
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          className="btn-danger"
+          disabled={reason.trim().length < 3 || retire.isPending}
+          onClick={() => retire.mutate({ entryId: entry.id, reason: reason.trim() }, { onSuccess: onClose })}
+        >
+          Retire
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 export function EntriesTab({ tournament, entries }: { tournament: Tournament; entries: Entry[] }) {
   const [editing, setEditing] = useState<Entry | null>(null);
   const [withdrawing, setWithdrawing] = useState<Entry | null>(null);
   const withdraw = useWithdrawEntry(tournament.id);
+  const [retiring, setRetiring] = useState<Entry | null>(null);
   const preLock = tournament.status === 'DRAFT' || tournament.status === 'REGISTRATION';
   if (entries.length === 0) return <EmptyState>No entries yet.</EmptyState>;
   return (
@@ -65,6 +93,11 @@ export function EntriesTab({ tournament, entries }: { tournament: Tournament; en
                 Withdraw
               </button>
             ) : null}
+            {tournament.canManage && tournament.status === 'ONGOING' && e.status === 'ACCEPTED' ? (
+              <button className="btn" onClick={() => setRetiring(e)}>
+                Retire
+              </button>
+            ) : null}
           </div>
           {tournament.participantType !== 'PLAYER' ? (
             <p className="mt-1 text-sm text-site-muted">
@@ -75,6 +108,7 @@ export function EntriesTab({ tournament, entries }: { tournament: Tournament; en
         </div>
       ))}
       {editing ? <RosterModal tournament={tournament} entry={editing} onClose={() => setEditing(null)} /> : null}
+      {retiring ? <RetireModal tournament={tournament} entry={retiring} onClose={() => setRetiring(null)} /> : null}
       <Confirm
         open={!!withdrawing}
         title={`Withdraw ${withdrawing?.displayName ?? ''}?`}

@@ -20,6 +20,7 @@ function New-SecretFile([string]$name, [string]$value) {
 }
 
 New-SecretFile 'jwt_secret' (New-RandomValue)
+New-SecretFile 'jwt_previous_secrets' ''
 New-SecretFile 'minio_password' (New-RandomValue)
 New-SecretFile 'google_client_secret' ''
 New-SecretFile 'smtp_password' ''

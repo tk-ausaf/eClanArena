@@ -22,7 +22,13 @@ public class Match {
     public String homeEntryId;
     public String awayEntryId;
     public Instant deadline;
+    /** Agreed kick-off time, set by either side or the host; separate from the deadline. */
+    public Instant scheduledAt;
+    public String scheduledBy;
+    public boolean kickoffReminderSent;
     public String status = "SCHEDULED"; // SCHEDULED | COMPLETED | WALKOVER | BYE | VOID
+    /** Why the match was voided, by whom and when (status VOID). */
+    public VoidInfo voided;
     public Lineups lineups = new Lineups();
     public List<Game> games = new ArrayList<>();
     public Result result;
@@ -80,7 +86,7 @@ public class Match {
         public int awayGoals;
         public String winner; // HOME | AWAY | DRAW
         public String winnerEntryId;
-        public String decidedBy; // GAMES_WON | GOAL_AGGREGATE | DECIDER_GAME | HOST_DECIDES | WALKOVER | BYE
+        public String decidedBy; // GAMES_WON | GOAL_AGGREGATE | DECIDER_GAME | HOST_DECIDES | WALKOVER | BYE | VOID
         public String tieBreakNote;
     }
 
@@ -88,10 +94,31 @@ public class Match {
         public String by;
         public String reason;
         public Instant at;
+        /** Filled when the host settles the dispute (KEPT or CORRECTED). */
+        public String settledBy;
+        public Instant settledAt;
+        public String settlement; // KEPT | CORRECTED
+        public String settlementNote;
+    }
+
+    public static class VoidInfo {
+        public String by;
+        public String reason;
+        public Instant at;
     }
 
     public boolean hasResult() {
         return "COMPLETED".equals(status) || "WALKOVER".equals(status) || "BYE".equals(status);
+    }
+
+    /** True when the result counts for standings, Elo, leaderboards and tournament progress. */
+    public boolean counts() {
+        return ("COMPLETED".equals(status) || "WALKOVER".equals(status)) && result != null && "APPROVED".equals(approval);
+    }
+
+    /** Nothing left to wait for: a bye, a void, or an approved result. */
+    public boolean settled() {
+        return "BYE".equals(status) || "VOID".equals(status) || counts();
     }
 
     public boolean playedOnPitch() {

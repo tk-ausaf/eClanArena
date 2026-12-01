@@ -13,6 +13,7 @@ import com.clanarena.notification.NotificationService;
 import com.clanarena.subteam.Subteam;
 import com.clanarena.user.Elo;
 import com.clanarena.user.User;
+import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -113,17 +114,68 @@ public class MembershipService {
     public PageResponse<Dto.Member> list(String slug, String q, String subteam, Integer page, Integer size) {
         Clan clan = access.clanBySlug(slug);
         int p = PageResponse.clampPage(page), s = PageResponse.clampSize(size);
-        List<Dto.Member> all = allMembers(clan);
-        String needle = q == null ? null : q.trim().toLowerCase(Locale.ROOT);
-        List<Dto.Member> filtered = all.stream()
-                .filter(m -> needle == null || needle.isEmpty() || m.displayName().toLowerCase(Locale.ROOT).contains(needle)
-                        || m.username().toLowerCase(Locale.ROOT).contains(needle))
-                .filter(m -> subteam == null || subteam.isBlank() || "all".equalsIgnoreCase(subteam)
-                        || ("none".equalsIgnoreCase(subteam) ? m.subteam() == null
-                        : m.subteam() != null && (m.subteam().id().equals(subteam) || m.subteam().slug().equals(subteam))))
-                .toList();
-        int from = Math.min(filtered.size(), p * s), to = Math.min(filtered.size(), from + s);
-        return new PageResponse<>(filtered.subList(from, to), p, s, filtered.size());
+        Map<String, Subteam> teams = new HashMap<>();
+        subteams.findByClanIdOrderByNameAsc(clan.id).forEach(t -> teams.put(t.id, t));
+        Set<String> captains = new HashSet<>();
+        teams.values().forEach(t -> captains.addAll(t.captainIds));
+
+        // filter, join users, sort by role then Elo, and page inside MongoDB
+        Document match = new Document("clanId", clan.id).append("status", "ACTIVE");
+        if (subteam != null && !subteam.isBlank() && !"all".equalsIgnoreCase(subteam)) {
+            if ("none".equalsIgnoreCase(subteam)) {
+                match.append("subteamId", null);
+            } else {
+                String teamId = teams.values().stream().filter(t -> t.id.equals(subteam) || subteam.equals(t.slug))
+                        .map(t -> t.id).findFirst().orElse(null);
+                if (teamId == null) return new PageResponse<>(List.of(), p, s, 0);
+                match.append("subteamId", teamId);
+            }
+        }
+        List<Document> pipeline = new ArrayList<>();
+        pipeline.add(new Document("$match", match));
+        pipeline.add(new Document("$lookup", new Document("from", mongo.getCollectionName(User.class))
+                .append("let", new Document("uid", new Document("$convert", new Document("input", "$userId")
+                        .append("to", "objectId").append("onError", null).append("onNull", null))))
+                .append("pipeline", List.of(new Document("$match", new Document("$expr", new Document("$eq", List.of("$_id", "$$uid"))))))
+                .append("as", "u")));
+        pipeline.add(new Document("$unwind", "$u"));
+        String needle = q == null ? "" : q.trim();
+        if (!needle.isEmpty()) {
+            String rx = escapeRegex(needle);
+            pipeline.add(new Document("$match", new Document("$or", List.of(
+                    new Document("u.username", new Document("$regex", rx).append("$options", "i")),
+                    new Document("u.displayName", new Document("$regex", rx).append("$options", "i"))))));
+        }
+        pipeline.add(new Document("$addFields", new Document("roleRank", new Document("$switch", new Document("branches", List.of(
+                branch(new Document("$in", List.of("OWNER", new Document("$ifNull", List.of("$roles", List.of()))))), 0),
+                branch(new Document("$in", List.of("ADMIN", new Document("$ifNull", List.of("$roles", List.of()))))), 1),
+                branch(new Document("$in", List.of("HOST", new Document("$ifNull", List.of("$roles", List.of()))))), 2),
+                branch(new Document("$in", List.of("$userId", new ArrayList<>(captains))), 3)))
+                .append("default", 4)))));
+        pipeline.add(new Document("$sort", new Document("roleRank", 1).append("u.elo.rating", -1).append("_id", 1)));
+        pipeline.add(new Document("$facet", new Document("total", List.of(new Document("$count", "n")))
+                .append("page", List.of(new Document("$skip", (long) p * s), new Document("$limit", s)))));
+        Document facet = mongo.getCollection(mongo.getCollectionName(Membership.class)).aggregate(pipeline).first();
+        if (facet == null) return new PageResponse<>(List.of(), p, s, 0);
+        List<Document> totalDocs = facet.getList("total", Document.class);
+        long total = totalDocs.isEmpty() ? 0 : ((Number) totalDocs.get(0).get("n")).longValue();
+        List<Dto.Member> items = new ArrayList<>();
+        for (Document d : facet.getList("page", Document.class)) {
+            Document ud = (Document) d.remove("u");
+            d.remove("roleRank");
+            Membership m = mongo.getConverter().read(Membership.class, d);
+            User u = mongo.getConverter().read(User.class, ud);
+            items.add(member(clan, m, u, m.subteamId == null ? null : teams.get(m.subteamId), captains.contains(u.id)));
+        }
+        return new PageResponse<>(items, p, s, total);
+    }
+
+    private static Document branch(Document when, int then) {
+        return new Document("case", when).append("then", then);
+    }
+
+    private static String escapeRegex(String s) {
+        return s.replaceAll("[\\\\^$.|?*+()\\[\\]{}]", "\\\\$0");
     }
 
     public record RolesRequest(List<String> roles) {}

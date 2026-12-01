@@ -17,6 +17,7 @@ make_secret() {
 }
 
 make_secret jwt_secret "$(rand)"
+make_secret jwt_previous_secrets ""
 make_secret minio_password "$(rand)"
 make_secret google_client_secret ""
 make_secret smtp_password ""
