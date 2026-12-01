@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Maven must resolve everything through the organisation's internal artifact registry.
+  Set MAVEN_REGISTRY_URL (and, if needed, MAVEN_REGISTRY_USER / MAVEN_REGISTRY_PASSWORD) in the
+  environment or as Docker build args. Never commit credentials.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <servers>
+    <server>
+      <id>internal</id>
+      <username>${env.MAVEN_REGISTRY_USER}</username>
+      <password>${env.MAVEN_REGISTRY_PASSWORD}</password>
+    </server>
+  </servers>
+  <mirrors>
+    <mirror>
+      <id>internal</id>
+      <name>Internal artifact registry</name>
+      <url>${env.MAVEN_REGISTRY_URL}</url>
+      <mirrorOf>*</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>

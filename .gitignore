@@ -1,0 +1,19 @@
+.env
+secrets/*
+!secrets/README.md
+certs/
+
+# api
+api/target/
+*.class
+
+# web
+web/node_modules/
+web/dist/
+*.log
+
+# editors
+.idea/
+.vscode/
+*.iml
+.DS_Store

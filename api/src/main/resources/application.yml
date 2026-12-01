@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: clanarena-api
+  config:
+    # Docker secrets (/run/secrets/jwt_secret etc.) become properties named after the file.
+    import: "optional:configtree:/run/secrets/"
+  data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://localhost:27017/clanarena?replicaSet=rs0}
+      auto-index-creation: false
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${smtp_password:${SMTP_PASSWORD:}}
+    properties:
+      mail.smtp.auth: ${SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:true}
+  jackson:
+    default-property-inclusion: always
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: 8080
+  forward-headers-strategy: framework
+  error:
+    whitelabel:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+app:
+  # Brand and domain are placeholders until the final name is chosen.
+  brand-name: ${BRAND_NAME:ClanArena}
+  public-url: ${PUBLIC_URL:http://localhost}
+  mail-from: ${MAIL_FROM:no-reply@localhost}
+  cookies-secure: ${COOKIES_SECURE:true}
+  mongo-transactions: ${MONGO_TRANSACTIONS:true}
+  jwt:
+    secret: ${jwt_secret:${JWT_SECRET:}}
+    access-ttl-minutes: 15
+    refresh-ttl-days: 30
+  super-admin:
+    username: ${SUPER_ADMIN_USERNAME:}
+    # Optional: create the account on first boot if it does not exist yet.
+    email: ${SUPER_ADMIN_EMAIL:}
+    password: ${super_admin_password:${SUPER_ADMIN_PASSWORD:}}
+  google:
+    client-id: ${GOOGLE_CLIENT_ID:}
+    client-secret: ${google_client_secret:${GOOGLE_CLIENT_SECRET:}}
+  storage:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ROOT_USER:minioadmin}
+    secret-key: ${minio_password:${MINIO_ROOT_PASSWORD:minioadmin}}
+    bucket: ${MINIO_BUCKET:clanarena-media}
+    public-prefix: /media
+  seed: ${SEED_DEMO_DATA:false}
+

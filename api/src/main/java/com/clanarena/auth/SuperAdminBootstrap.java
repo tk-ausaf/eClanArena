@@ -1,0 +1,74 @@
+package com.clanarena.auth;
+
+import com.clanarena.common.Repos;
+import com.clanarena.config.AppProperties;
+import com.clanarena.user.User;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.Locale;
+
+/**
+ * The single super admin comes from SUPER_ADMIN_USERNAME. No endpoint can grant the role; on every start the
+ * role is (re)applied to that username and removed from anyone else.
+ */
+@Component
+public class SuperAdminBootstrap {
+    private static final Logger log = LoggerFactory.getLogger(SuperAdminBootstrap.class);
+
+    private final Repos.UserRepo users;
+    private final AppProperties props;
+    private final PasswordEncoder encoder;
+
+    public SuperAdminBootstrap(Repos.UserRepo users, AppProperties props, PasswordEncoder encoder) {
+        this.users = users;
+        this.props = props;
+        this.encoder = encoder;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    @Order(10)
+    public void apply() {
+        String username = props.superAdmin().username();
+        if (username == null || username.isBlank()) {
+            log.warn("SUPER_ADMIN_USERNAME is not set; no super admin exists.");
+            return;
+        }
+        String lower = username.toLowerCase(Locale.ROOT);
+        User admin = users.findByUsernameLower(lower).orElse(null);
+        if (admin == null && props.superAdmin().password() != null && !props.superAdmin().password().isBlank()) {
+            admin = new User();
+            admin.username = username;
+            admin.usernameLower = lower;
+            admin.displayName = username;
+            String email = props.superAdmin().email();
+            if (email != null && !email.isBlank()) {
+                admin.email = email;
+                admin.emailLower = email.toLowerCase(Locale.ROOT);
+                admin.emailVerified = true;
+            }
+            admin.passwordHash = encoder.encode(props.superAdmin().password());
+            admin.profileCompleted = true;
+            admin.createdAt = Instant.now();
+            log.info("Created super admin account '{}'", username);
+        }
+        for (User u : users.findByGlobalRole("SUPER_ADMIN")) {
+            if (!u.usernameLower.equals(lower)) {
+                u.globalRole = "PLAYER";
+                users.save(u);
+            }
+        }
+        if (admin != null) {
+            admin.globalRole = "SUPER_ADMIN";
+            users.save(admin);
+        } else {
+            log.warn("Super admin '{}' has no account yet; the role applies once they sign up and the API restarts.", username);
+        }
+    }
+}
