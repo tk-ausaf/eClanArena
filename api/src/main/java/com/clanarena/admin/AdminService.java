@@ -240,8 +240,10 @@ public class AdminService {
     public Dto.AdminClan uploadLogo(String id, MultipartFile file) {
         CurrentUser.requireSuperAdmin();
         Clan c = clan(id);
+        String old = c.logoUrl;
         c.logoUrl = storage.storeImage(file, "logos", c.slug);
         clans.save(c);
+        storage.deleteImage(old);
         return adminClan(c);
     }
 

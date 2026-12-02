@@ -101,6 +101,9 @@ public class MongoConfig {
 
         ops("notifications").ensureIndex(compound(new Document("userId", 1).append("read", 1).append("createdAt", -1))
                 .named("feed"));
+        // Notifications are deleted 90 days after they were created (read or not), so the feed never grows unbounded.
+        ops("notifications").ensureIndex(new Index("createdAt", Sort.Direction.ASC).expire(Duration.ofDays(90))
+                .named("ttl"));
 
         ops("auditLogs").ensureIndex(compound(new Document("targetType", 1).append("targetId", 1).append("at", -1))
                 .named("target"));
@@ -112,6 +115,9 @@ public class MongoConfig {
         ops("emailTokens").ensureIndex(new Index("expiresAt", Sort.Direction.ASC).expire(Duration.ZERO).named("ttl"));
         ops("idempotencyKeys").ensureIndex(new Index("createdAt", Sort.Direction.ASC).expire(Duration.ofHours(24)).named("ttl"));
         ops("emailQueue").ensureIndex(compound(new Document("status", 1).append("nextAttemptAt", 1)).named("due"));
+        // Only SENT and FAILED emails carry finishedAt, so queued mail is never expired; finished ones go after 30 days.
+        ops("emailQueue").ensureIndex(new Index("finishedAt", Sort.Direction.ASC).expire(Duration.ofDays(30))
+                .named("ttl"));
         log.info("MongoDB indexes ensured");
     }
 

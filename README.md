@@ -165,6 +165,9 @@ variables, Admin), `pages/` (one folder per route in the design doc), `component
   polling every 45 seconds after repeated stream failures.
 - **Directory search** (`/api/v1/directory/players|clans|subteams`) lets hosts invite players and subteams from any
   clan; it returns public fields only.
+- **Automatic cleanup** keeps the free tiers usable for longer: notifications are deleted 90 days after they are
+  created, sent and permanently failed emails 30 days after they finish (TTL indexes), and a replaced logo or avatar
+  (or a deleted account's avatar) is removed from storage. Match, rating and audit history is kept forever.
 
 ## Known gaps
 

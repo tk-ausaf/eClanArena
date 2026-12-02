@@ -6,6 +6,7 @@ import io.minio.BucketExistsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import io.minio.SetBucketPolicyArgs;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -97,6 +98,31 @@ public class StorageService {
         String prefix = cfg.publicPrefix().endsWith("/")
                 ? cfg.publicPrefix().substring(0, cfg.publicPrefix().length() - 1) : cfg.publicPrefix();
         return prefix + "/" + key;
+    }
+
+    /**
+     * Deletes an image this service stored earlier, identified by the URL it returned. Best effort: URLs from
+     * elsewhere (Google profile photos, an older public prefix) are ignored, and failures are only logged, since a
+     * leftover file is harmless. Call it after the new URL has been saved.
+     */
+    public void deleteImage(String url) {
+        String key = keyOf(url);
+        if (key == null) return;
+        try {
+            client.removeObject(RemoveObjectArgs.builder().bucket(cfg.bucket()).object(key).build());
+        } catch (Exception e) {
+            log.warn("Could not delete old image {}: {}", key, e.getMessage());
+        }
+    }
+
+    private String keyOf(String url) {
+        if (url == null || url.isBlank()) return null;
+        String prefix = cfg.publicPrefix().endsWith("/") ? cfg.publicPrefix() : cfg.publicPrefix() + "/";
+        if (!url.startsWith(prefix)) return null;
+        String key = url.substring(prefix.length());
+        // only keys this service creates: logos/... or avatars/..., no path tricks
+        if (!(key.startsWith("logos/") || key.startsWith("avatars/")) || key.contains("..")) return null;
+        return key;
     }
 
     private static BufferedImage downscale(BufferedImage src) {

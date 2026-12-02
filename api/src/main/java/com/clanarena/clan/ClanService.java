@@ -148,8 +148,10 @@ public class ClanService {
     public Dto.ClanDetail uploadLogo(String slug, MultipartFile file) {
         Clan c = access.clanBySlug(slug);
         access.requireManage(c);
+        String old = c.logoUrl;
         c.logoUrl = storage.storeImage(file, "logos", c.slug);
         clans.save(c);
+        storage.deleteImage(old);
         return detail(c);
     }
 }

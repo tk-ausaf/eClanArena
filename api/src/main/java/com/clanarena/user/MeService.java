@@ -141,8 +141,10 @@ public class MeService {
 
     public Dto.Me uploadAvatar(MultipartFile file) {
         User u = current();
+        String old = u.avatarUrl;
         u.avatarUrl = storage.storeImage(file, "avatars", u.id);
         users.save(u);
+        storage.deleteImage(old);
         return toMe(u);
     }
 
@@ -212,9 +214,11 @@ public class MeService {
         u.emailLower = null;
         u.passwordHash = null;
         u.authProviders.clear();
+        String oldAvatar = u.avatarUrl;
         u.avatarUrl = null;
         u.efootballId = null;
         users.save(u);
+        storage.deleteImage(oldAvatar);
         sessions.revokeAll(u.id);
         sessions.end(req, res);
     }

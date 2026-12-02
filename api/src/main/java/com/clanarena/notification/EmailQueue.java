@@ -71,15 +71,17 @@ public class EmailQueue {
                 send(d.getString("to"), d.getString("subject"), d.getString("body"));
                 mongo.getCollection(COLLECTION).updateOne(new Document("_id", d.get("_id")),
                         new Document("$set", new Document("status", "SENT").append("attempts", attempts)
-                                .append("sentAt", new Date())));
+                                .append("sentAt", new Date()).append("finishedAt", new Date())));
             } catch (RuntimeException e) {
                 boolean giveUp = attempts >= MAX_ATTEMPTS;
                 long backoffSec = (long) Math.min(3600, 30 * Math.pow(2, attempts - 1));
                 log.warn("Email send failed (attempt {}): {}", attempts, e.getMessage());
-                mongo.getCollection(COLLECTION).updateOne(new Document("_id", d.get("_id")),
-                        new Document("$set", new Document("status", giveUp ? "FAILED" : "QUEUED")
-                                .append("attempts", attempts).append("lastError", e.getMessage())
-                                .append("nextAttemptAt", Date.from(Instant.now().plusSeconds(backoffSec)))));
+                Document set = new Document("status", giveUp ? "FAILED" : "QUEUED")
+                        .append("attempts", attempts).append("lastError", e.getMessage())
+                        .append("nextAttemptAt", Date.from(Instant.now().plusSeconds(backoffSec)));
+                // failed emails stay 30 days for troubleshooting, then the TTL index removes them
+                if (giveUp) set.append("finishedAt", new Date());
+                mongo.getCollection(COLLECTION).updateOne(new Document("_id", d.get("_id")), new Document("$set", set));
             }
         }
         alertIfBackedUp();
