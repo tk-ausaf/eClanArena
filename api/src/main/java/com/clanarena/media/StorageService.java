@@ -24,7 +24,8 @@ import java.io.IOException;
 import java.util.Set;
 
 /**
- * Logos and avatars live in MinIO and are served by nginx under /media, never by the API.
+ * Logos and avatars live in S3-compatible object storage (MinIO locally, Cloudflare R2 in production) and browsers
+ * load them straight from the store's public URL ({@code app.storage.public-prefix}), never through the API.
  * Uploads must be images up to 2 MB; they are decoded, downscaled to at most 512 px and re-encoded,
  * which strips metadata and anything that is not pixels.
  * Note: the JDK has no WebP encoder, so images are re-encoded as PNG; swap in a WebP encoder when one is
@@ -42,11 +43,20 @@ public class StorageService {
 
     public StorageService(AppProperties props) {
         this.cfg = props.storage();
-        this.client = MinioClient.builder().endpoint(cfg.endpoint()).credentials(cfg.accessKey(), cfg.secretKey()).build();
+        MinioClient.Builder b = MinioClient.builder().endpoint(cfg.endpoint()).credentials(cfg.accessKey(), cfg.secretKey());
+        // R2 needs region "auto"; without a region the client asks the store for the bucket's location first.
+        if (cfg.hasRegion()) b.region(cfg.region());
+        this.client = b.build();
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void ensureBucket() {
+        if (cfg.hasRegion()) {
+            // Managed stores (R2): the bucket and its public access are set up in the provider's dashboard, and
+            // R2 has no bucket policies. The upload token is usually limited to objects, so don't touch the bucket.
+            log.info("Using managed object storage bucket '{}'; images are served from {}", cfg.bucket(), cfg.publicPrefix());
+            return;
+        }
         try {
             if (!client.bucketExists(BucketExistsArgs.builder().bucket(cfg.bucket()).build())) {
                 client.makeBucket(MakeBucketArgs.builder().bucket(cfg.bucket()).build());
@@ -60,7 +70,7 @@ public class StorageService {
         }
     }
 
-    /** Stores the image under folder/name.png and returns its public URL path (/media/...). */
+    /** Stores the image under folder/name.png and returns its public URL (publicPrefix + "/" + key). */
     public String storeImage(MultipartFile file, String folder, String name) {
         if (file == null || file.isEmpty()) throw ApiException.validation("Choose an image to upload.");
         if (file.getSize() > MAX_BYTES) throw ApiException.validation("Images can be up to 2 MB.");
@@ -84,7 +94,9 @@ public class StorageService {
             throw new ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "INTERNAL",
                     "Uploads are unavailable right now. Try again soon.");
         }
-        return cfg.publicPrefix() + "/" + key;
+        String prefix = cfg.publicPrefix().endsWith("/")
+                ? cfg.publicPrefix().substring(0, cfg.publicPrefix().length() - 1) : cfg.publicPrefix();
+        return prefix + "/" + key;
     }
 
     private static BufferedImage downscale(BufferedImage src) {

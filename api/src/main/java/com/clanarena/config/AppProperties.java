@@ -47,7 +47,18 @@ public record AppProperties(
         }
     }
 
-    public record Storage(String endpoint, String accessKey, String secretKey, String bucket, String publicPrefix) {}
+    /**
+     * S3-compatible object storage (MinIO locally, Cloudflare R2 or similar in production).
+     *
+     * @param region       empty for MinIO; "auto" for Cloudflare R2
+     * @param publicPrefix URL prefix stored in logoUrl/avatarUrl, e.g. https://media.example.com
+     */
+    public record Storage(String endpoint, String region, String accessKey, String secretKey, String bucket,
+                          String publicPrefix) {
+        public boolean hasRegion() {
+            return region != null && !region.isBlank();
+        }
+    }
 
     /** Public URL without trailing slash, e.g. https://example.com */
     public String baseUrl() {

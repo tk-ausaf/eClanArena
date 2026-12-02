@@ -1,4 +1,5 @@
-# ClanArena stack: nginx (static app + proxy), Spring Boot API, MongoDB replica set, MinIO.
+# ClanArena stack for local runs: nginx (static app + proxy), Spring Boot API, MongoDB replica set, MinIO.
+# Production on Railway uses the same Dockerfiles with MongoDB Atlas and Cloudflare R2 instead (see README).
 # First run: scripts\init-secrets.ps1 (Windows) or ./scripts/init-secrets.sh, then docker compose up --build.
 services:
   nginx:
@@ -9,6 +10,10 @@ services:
         VITE_BRAND_NAME: ${BRAND_NAME:-ClanArena}
         VITE_SITE_HOST: ${SITE_HOST:-}
     ports: ["${HTTP_PORT:-80}:80"]
+    environment:
+      API_UPSTREAM: api:8080
+      # Images are loaded straight from MinIO in local runs; allow that origin in the CSP.
+      MEDIA_ORIGIN: ${MEDIA_ORIGIN:-http://localhost:9000}
     # For TLS: publish 443, mount certificates and enable the 443 block in web/nginx.conf
     #   ports: ["80:80", "443:443"]
     #   volumes: ["./certs:/etc/nginx/certs:ro"]
@@ -38,6 +43,8 @@ services:
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clanarena}
       MINIO_BUCKET: clanarena-media
+      # Browsers fetch logos and avatars directly from MinIO's published port (see the minio service).
+      STORAGE_PUBLIC_PREFIX: ${STORAGE_PUBLIC_PREFIX:-http://localhost:9000/clanarena-media}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     # Files under /run/secrets become properties: jwt_secret, jwt_previous_secrets, google_client_secret,
@@ -78,6 +85,8 @@ services:
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_password
     secrets: [minio_password]
     volumes: ["minio-data:/bitnami/minio/data"]
+    # Published on localhost only, so the browser can load images (the bucket is public-read).
+    ports: ["127.0.0.1:9000:9000"]
     restart: unless-stopped
 
   # Optional metrics and alert rules: docker compose --profile monitoring up -d

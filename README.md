@@ -8,8 +8,8 @@ gets a themed page at `/{clan-slug}`. "ClanArena" and the domain are placeholder
 |---|---|---|
 | Web | React 18, TypeScript, Vite, React Router, TanStack Query, React Hook Form, Tailwind | `web/` |
 | API | Spring Boot 3.4 on Java 21 (modular monolith), Spring Security, Spring Data MongoDB | `api/` |
-| Data | MongoDB 7 as a single-node replica set (transactions), MinIO for logos and avatars | `docker-compose.yml` |
-| Edge | nginx: static app, `/api` proxy, `/media` from MinIO, Open Graph pages for chat crawlers | `web/nginx.conf` |
+| Data | MongoDB 7 (replica set for transactions; Atlas in production), S3-compatible storage for logos and avatars (MinIO locally, Cloudflare R2 in production) | `docker-compose.yml` |
+| Edge | nginx: static app, `/api` proxy, Open Graph pages for chat crawlers | `web/nginx.conf` |
 
 The API contract lives in one place: [web/src/api/types.ts](web/src/api/types.ts). The backend DTOs in
 [api/src/main/java/com/clanarena/common/Dto.java](api/src/main/java/com/clanarena/common/Dto.java) mirror it.
@@ -18,8 +18,8 @@ The API contract lives in one place: [web/src/api/types.ts](web/src/api/types.ts
 
 Docker builds use the public npm and Maven registries by default. Override `NPM_REGISTRY_URL` or
 `MAVEN_REGISTRY_URL` in your shell if you need to use a different registry.
-For local development, Compose uses Bitnami's archived MinIO image; set `MINIO_IMAGE` to a maintained
-MinIO-compatible image for production.
+For local development, Compose uses Bitnami's archived MinIO image, published on `127.0.0.1:9000`; the browser
+loads images straight from it. Production uses Cloudflare R2 instead (see "Production on Railway").
 
 1. Generate the secret files once:
 
@@ -63,6 +63,43 @@ Registering a clan from a script: log in with a cookie jar (`GET /api/v1/auth/cs
 with the `X-CSRF-Token` header), then `POST /api/v1/admin/clans`. Requests with `Authorization: Bearer <access token>`
 skip CSRF.
 
+### Production on Railway (MongoDB Atlas + Cloudflare R2)
+
+Deploy two Railway services from this repo: **api** (root `api/`, its Dockerfile) and **web** (root `web/`, its
+Dockerfile, public domain attached, target port 80). Railway doesn't use `docker-compose.yml`, `secrets/`, MongoDB
+or MinIO containers; everything is a service variable (mark passwords as sealed).
+
+1. **MongoDB Atlas:** create a cluster (M0 works to start), a database user, and allow Railway's outbound
+   access. M0 has no automatic backups: schedule `mongodump` yourself.
+2. **Cloudflare R2:** create a bucket (e.g. `clanarena-media`), connect a custom domain such as
+   `media.yourdomain.com` under the bucket's settings (this makes it publicly readable), and create an R2 API
+   token with Object Read & Write on that bucket only.
+3. **api service variables:**
+
+   | Variable | Value |
+   |---|---|
+   | `MONGO_URI` | Atlas connection string (`mongodb+srv://...`) |
+   | `JWT_SECRET` | 48+ random characters |
+   | `PUBLIC_URL` | `https://yourdomain.com` |
+   | `COOKIES_SECURE` | `true` |
+   | `SUPER_ADMIN_USERNAME`, `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` | the super admin (password only needed for the first start) |
+   | `MINIO_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` |
+   | `STORAGE_REGION` | `auto` |
+   | `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | the R2 token's access key ID and secret |
+   | `MINIO_BUCKET` | `clanarena-media` |
+   | `STORAGE_PUBLIC_PREFIX` | `https://media.yourdomain.com` |
+   | `BRAND_NAME`, SMTP and Google variables | as in the local table above (secrets as `SMTP_PASSWORD`, `GOOGLE_CLIENT_SECRET`) |
+
+   With `STORAGE_REGION` set, the API skips creating the bucket and setting its policy: R2 is configured in
+   Cloudflare's dashboard.
+4. **web service variables:** `API_UPSTREAM=<api service private hostname>:8080` (for example
+   `api.railway.internal:8080`) and `MEDIA_ORIGIN=https://media.yourdomain.com` (allowed in the CSP `img-src`).
+   Build arguments `VITE_BRAND_NAME` and `VITE_SITE_HOST` set the brand in the bundle.
+
+Images are stored in R2 and loaded by browsers straight from `media.yourdomain.com`, so containers can crash or
+redeploy without losing them, and image traffic never goes through Railway. For protection against deletes or
+bugs, copy the bucket to a second location on a schedule (for example `rclone sync` to Backblaze B2).
+
 ### Local development without Docker
 
 - No Maven install needed: `api/mvnw` (Linux/macOS) and `api/mvnw.ps1` (Windows) download the Maven version in
@@ -70,7 +107,8 @@ skip CSRF.
   These are small project scripts, not the Apache Maven Wrapper.
 - API: `cd api && ./mvnw spring-boot:run` with `MONGO_URI`, `JWT_SECRET`, `SUPER_ADMIN_USERNAME`, `COOKIES_SECURE=false`
   and `MINIO_*` pointing at local services. `MONGO_TRANSACTIONS=false` allows a standalone mongod.
-- Web: `cd web && npm run dev` (Vite proxies `/api` to `:8080` and `/media` to MinIO on `:9000`).
+- Web: `cd web && npm run dev` (Vite proxies `/api` to `:8080` and `/media` to MinIO on `:9000`; leave
+  `STORAGE_PUBLIC_PREFIX` unset so image URLs use `/media`).
 
 ### CI
 
