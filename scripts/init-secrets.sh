@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Creates ./secrets with random values for the JWT key and MinIO password, and empty placeholders for the
-# optional ones. Existing files are left alone. Values are written without a trailing newline.
+# Creates ./secrets with random values for the JWT key, MinIO password and initial super admin password,
+# and empty placeholders for optional integrations. Existing files are left alone.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p secrets
@@ -21,5 +21,6 @@ make_secret jwt_previous_secrets ""
 make_secret minio_password "$(rand)"
 make_secret google_client_secret ""
 make_secret smtp_password ""
-make_secret super_admin_password ""
-echo "Done. Put real values in google_client_secret, smtp_password and super_admin_password if you use them."
+make_secret super_admin_password "$(rand)"
+echo "Done. The initial super admin password is in secrets/super_admin_password."
+echo "Put real values in google_client_secret and smtp_password if you use them."

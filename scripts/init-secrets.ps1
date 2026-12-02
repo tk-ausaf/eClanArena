@@ -1,5 +1,5 @@
-# Creates .\secrets with random values for the JWT key and MinIO password, and empty placeholders for the
-# optional ones. Existing files are left alone. Values are written without a trailing newline.
+# Creates .\secrets with random values for the JWT key, MinIO password and initial super admin password,
+# and empty placeholders for optional integrations. Existing files are left alone.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path $root 'secrets'
@@ -24,5 +24,6 @@ New-SecretFile 'jwt_previous_secrets' ''
 New-SecretFile 'minio_password' (New-RandomValue)
 New-SecretFile 'google_client_secret' ''
 New-SecretFile 'smtp_password' ''
-New-SecretFile 'super_admin_password' ''
-Write-Host 'Done. Put real values in google_client_secret, smtp_password and super_admin_password if you use them.'
+New-SecretFile 'super_admin_password' (New-RandomValue)
+Write-Host 'Done. The initial super admin password is in secrets/super_admin_password.'
+Write-Host 'Put real values in google_client_secret and smtp_password if you use them.'

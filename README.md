@@ -16,30 +16,29 @@ The API contract lives in one place: [web/src/api/types.ts](web/src/api/types.ts
 
 ## Running it
 
-Builds resolve dependencies **only through the internal artifact registry** (`web/.npmrc`,
-`api/.mvn/settings.xml`); there are no public-mirror fallbacks.
+Docker builds use the public npm and Maven registries by default. Override `NPM_REGISTRY_URL` or
+`MAVEN_REGISTRY_URL` in your shell if you need to use a different registry.
+For local development, Compose uses Bitnami's archived MinIO image; set `MINIO_IMAGE` to a maintained
+MinIO-compatible image for production.
 
-1. Create the secrets (random JWT key and MinIO password, empty optional files). Put a password in
-   `secrets/super_admin_password` before the first start: that is the only way the super admin account gets created.
-   `./scripts/init-secrets.sh` or `scripts\init-secrets.ps1`
-2. Create `.env` next to `docker-compose.yml` with at least:
+1. Generate the secret files once:
 
-   | Variable | Example / notes |
-   |---|---|
-   | `NPM_REGISTRY_URL` | internal npm registry URL (required to build `web`) |
-   | `MAVEN_REGISTRY_URL` | internal Maven registry URL (required to build `api`) |
-   | `SUPER_ADMIN_USERNAME` | the one super admin's username |
-   | `SUPER_ADMIN_EMAIL` | optional; used if the account is created from `secrets/super_admin_password` |
-   | `PUBLIC_URL` | `http://localhost` locally, `https://your.domain` in production |
-   | `COOKIES_SECURE` | `false` for plain-http local runs, `true` behind HTTPS |
-   | `BRAND_NAME`, `SITE_HOST` | placeholders until the brand is decided |
-   | `GOOGLE_CLIENT_ID` | optional; secret goes in `secrets/google_client_secret` |
-   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `MAIL_FROM` | optional; without `SMTP_HOST` emails are logged |
-   | `SEED_DEMO_DATA` | `true` locally for 5 demo clans and a sample tournament (empty DB only); ignored when `PUBLIC_URL` is a public `https` host unless `SEED_ALLOW_PUBLIC_HOST=true` |
+   ```powershell
+   .\scripts\init-secrets.ps1
+   ```
 
-3. Generate `web/package-lock.json` once with `npm install` against the internal registry and commit it
-   (the Dockerfile uses `npm ci`, which requires it).
-4. `docker compose build` then `docker compose up -d`, and open `PUBLIC_URL`.
+   On Linux/macOS, run `./scripts/init-secrets.sh`. The script generates a random initial super admin
+   password; read it from `secrets/super_admin_password` after startup. Do not delete the secret files
+   between restarts.
+2. Start the stack and open `http://localhost`:
+
+   ```powershell
+   docker compose up --build
+   ```
+
+   The defaults are for local HTTP development (`admin` username, `COOKIES_SECURE=false`). Set
+   environment variables or a Compose env file to customize the brand, domain, admin username/email,
+   registry URLs, `MINIO_IMAGE`, or production settings. Use HTTPS and set `COOKIES_SECURE=true` for production.
 
 Super admin bootstrap: no endpoint can grant `SUPER_ADMIN`. Sign-up, Google sign-in and username changes all refuse
 `SUPER_ADMIN_USERNAME`, so nobody can claim it first. On start, if no account has that username and
@@ -131,9 +130,7 @@ variables, Admin), `pages/` (one folder per route in the design doc), `component
 
 ## Known gaps
 
-- Nothing here has been compiled or run yet: this machine has no JDK or Node, and installs must go through the
-  internal registry. Expect a first round of build fixes.
-- `web/package-lock.json` is not generated yet (see step 3); CI fails until it is committed.
+- Docker builds have not yet been verified on every supported platform.
 - There are no automated tests (removed by decision).
 - Tournament settings are editable only while the tournament is a draft or in registration.
 - Not done yet: shared caches for multiple API instances, player stats and head-to-head, Telegram bot, PWA, custom

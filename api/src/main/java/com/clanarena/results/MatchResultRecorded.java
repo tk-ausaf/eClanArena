@@ -11,4 +11,5 @@ import java.time.Instant;
  * @param replayFrom  earliest playedAt affected
  * @param notify      false for silent recomputes (byes, cascades)
  */
-public record MatchResultRecorded(String tournamentId, String matchId, boolean edit, Instant replayFrom, boolean notify) {}
+public record MatchResultRecorded(String tournamentId, String matchId, boolean edit, Instant replayFrom,
+                                  boolean sendNotifications) {}

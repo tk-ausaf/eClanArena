@@ -1,6 +1,6 @@
 /**
  * API contract between the React app and the Spring Boot API.
- * This file is the source of truth: backend DTOs (api/src/main/java/com/clanarena/**/dto) mirror it.
+ * This file is the source of truth: backend DTOs under api/src/main/java/com/clanarena mirror it.
  *
  * Conventions
  *  - Base URL: /api/v1. JSON everywhere. Times are ISO 8601 UTC strings. IDs are 24-char hex.

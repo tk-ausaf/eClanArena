@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Maven must resolve everything through the organisation's internal artifact registry.
-  Set MAVEN_REGISTRY_URL (and, if needed, MAVEN_REGISTRY_USER / MAVEN_REGISTRY_PASSWORD) in the
-  environment or as Docker build args. Never commit credentials.
+  Docker Compose defaults MAVEN_REGISTRY_URL to Maven Central. Set MAVEN_REGISTRY_URL (and, if needed,
+  MAVEN_REGISTRY_USER / MAVEN_REGISTRY_PASSWORD) in the environment or as Docker build args to use another
+  registry. Never commit credentials.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

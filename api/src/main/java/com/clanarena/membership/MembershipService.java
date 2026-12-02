@@ -146,12 +146,16 @@ public class MembershipService {
                     new Document("u.username", new Document("$regex", rx).append("$options", "i")),
                     new Document("u.displayName", new Document("$regex", rx).append("$options", "i"))))));
         }
-        pipeline.add(new Document("$addFields", new Document("roleRank", new Document("$switch", new Document("branches", List.of(
-                branch(new Document("$in", List.of("OWNER", new Document("$ifNull", List.of("$roles", List.of()))))), 0),
-                branch(new Document("$in", List.of("ADMIN", new Document("$ifNull", List.of("$roles", List.of()))))), 1),
-                branch(new Document("$in", List.of("HOST", new Document("$ifNull", List.of("$roles", List.of()))))), 2),
-                branch(new Document("$in", List.of("$userId", new ArrayList<>(captains))), 3)))
-                .append("default", 4)))));
+        List<Document> roleBranches = List.of(
+                branch(new Document("$in", List.of("OWNER",
+                        new Document("$ifNull", List.of("$roles", List.of())))), 0),
+                branch(new Document("$in", List.of("ADMIN",
+                        new Document("$ifNull", List.of("$roles", List.of())))), 1),
+                branch(new Document("$in", List.of("HOST",
+                        new Document("$ifNull", List.of("$roles", List.of())))), 2),
+                branch(new Document("$in", List.of("$userId", new ArrayList<>(captains))), 3));
+        pipeline.add(new Document("$addFields", new Document("roleRank",
+                new Document("$switch", new Document("branches", roleBranches).append("default", 4)))));
         pipeline.add(new Document("$sort", new Document("roleRank", 1).append("u.elo.rating", -1).append("_id", 1)));
         pipeline.add(new Document("$facet", new Document("total", List.of(new Document("$count", "n")))
                 .append("page", List.of(new Document("$skip", (long) p * s), new Document("$limit", s)))));

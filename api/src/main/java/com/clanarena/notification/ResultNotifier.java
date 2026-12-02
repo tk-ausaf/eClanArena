@@ -36,7 +36,7 @@ public class ResultNotifier {
     @EventListener
     @Order(60)
     public void onResult(MatchResultRecorded e) {
-        if (!e.notify()) return;
+        if (!e.sendNotifications()) return;
         Match m = matches.findById(e.matchId()).orElse(null);
         Tournament t = tournaments.findById(e.tournamentId()).orElse(null);
         if (m == null || t == null || m.result == null || m.homeEntryId == null || m.awayEntryId == null) return;
