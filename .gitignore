@@ -1,4 +1,5 @@
 .env
+.env-secrets/
 secrets/*
 !secrets/README.md
 certs/

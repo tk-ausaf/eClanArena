@@ -29,7 +29,7 @@ services:
         MAVEN_REGISTRY_URL: ${MAVEN_REGISTRY_URL:-https://repo.maven.apache.org/maven2}
     environment:
       SPRING_PROFILES_ACTIVE: prod
-      MONGO_URI: mongodb://mongo:27017/clanarena?replicaSet=rs0
+      MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/clanarena?replicaSet=rs0}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
       BRAND_NAME: ${BRAND_NAME:-ClanArena}
       COOKIES_SECURE: ${COOKIES_SECURE:-false}
@@ -40,9 +40,10 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       MAIL_FROM: ${MAIL_FROM:-no-reply@localhost}
-      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clanarena}
-      MINIO_BUCKET: clanarena-media
+      MINIO_BUCKET: ${MINIO_BUCKET:-clanarena-media}
+      STORAGE_REGION: ${STORAGE_REGION:-}
       # Browsers fetch logos and avatars directly from MinIO's published port (see the minio service).
       STORAGE_PUBLIC_PREFIX: ${STORAGE_PUBLIC_PREFIX:-http://localhost:9000/clanarena-media}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}

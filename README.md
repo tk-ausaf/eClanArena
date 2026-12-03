@@ -29,7 +29,8 @@ loads images straight from it. Production uses Cloudflare R2 instead (see "Produ
 
    On Linux/macOS, run `./scripts/init-secrets.sh`. The script generates a random initial super admin
    password; read it from `secrets/super_admin_password` after startup. Do not delete the secret files
-   between restarts.
+   between restarts. Copy `.env.example` to `.env` to customize Compose settings; `.env` is ignored by git.
+   To use Atlas, replace `MONGO_URI` there with your Atlas `mongodb+srv://` connection string.
 2. Start the stack and open `http://localhost`:
 
    ```powershell
