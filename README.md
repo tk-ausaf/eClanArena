@@ -1,8 +1,8 @@
-# ClanArena
+# eClanArena
 
 A multi-tenant web app where eFootball clans run tournaments, manage subteams and track rankings. Each clan
-gets a themed page at `/{clan-slug}`. "ClanArena" and the domain are placeholders: set `BRAND_NAME`,
-`PUBLIC_URL` (API) and `VITE_BRAND_NAME` / `VITE_SITE_HOST` (web) when the final name is picked.
+gets a themed page at `/{clan-slug}`. The brand is "eClanArena" (the default for `BRAND_NAME` / `VITE_BRAND_NAME`);
+set `PUBLIC_URL` (API) and `VITE_SITE_HOST` (web) to the production domain.
 
 | Part | Stack | Folder |
 |---|---|---|
@@ -12,7 +12,7 @@ gets a themed page at `/{clan-slug}`. "ClanArena" and the domain are placeholder
 | Edge | nginx: static app, `/api` proxy, Open Graph pages for chat crawlers | `web/nginx.conf` |
 
 The API contract lives in one place: [web/src/api/types.ts](web/src/api/types.ts). The backend DTOs in
-[api/src/main/java/com/clanarena/common/Dto.java](api/src/main/java/com/clanarena/common/Dto.java) mirror it.
+[api/src/main/java/com/eclanarena/common/Dto.java](api/src/main/java/com/eclanarena/common/Dto.java) mirror it.
 
 ## Running it
 
@@ -72,7 +72,7 @@ or MinIO containers; everything is a service variable (mark passwords as sealed)
 
 1. **MongoDB Atlas:** create a cluster (M0 works to start), a database user, and allow Railway's outbound
    access. M0 has no automatic backups: schedule `mongodump` yourself.
-2. **Cloudflare R2:** create a bucket (e.g. `clanarena-media`), connect a custom domain such as
+2. **Cloudflare R2:** create a bucket (e.g. `eclanarena-media`), connect a custom domain such as
    `media.yourdomain.com` under the bucket's settings (this makes it publicly readable), and create an R2 API
    token with Object Read & Write on that bucket only.
 3. **api service variables:**
@@ -87,7 +87,7 @@ or MinIO containers; everything is a service variable (mark passwords as sealed)
    | `MINIO_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` |
    | `STORAGE_REGION` | `auto` |
    | `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | the R2 token's access key ID and secret |
-   | `MINIO_BUCKET` | `clanarena-media` |
+   | `MINIO_BUCKET` | `eclanarena-media` |
    | `STORAGE_PUBLIC_PREFIX` | `https://media.yourdomain.com` |
    | `BRAND_NAME`, SMTP and Google variables | as in the local table above (secrets as `SMTP_PASSWORD`, `GOOGLE_CLIENT_SECRET`) |
 
@@ -120,7 +120,7 @@ bugs, copy the bucket to a second location on a schedule (for example `rclone sy
 
 ## How it is organised
 
-API modules (`api/src/main/java/com/clanarena/`): `auth`, `user`, `clan`, `membership`, `subteam`, `tournament`,
+API modules (`api/src/main/java/com/eclanarena/`): `auth`, `user`, `clan`, `membership`, `subteam`, `tournament`,
 `fixtures`, `results`, `ratings`, `leaderboard`, `notification`, `export`, `preview`, `admin`, `media`.
 Recording a result publishes `MatchResultRecorded`; bracket advancement, standings, Elo, tournament progress
 (groups to knockout, completion and titles), leaderboard cache and notifications all listen to it.

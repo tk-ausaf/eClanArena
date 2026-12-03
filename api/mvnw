@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the Maven version pinned in .mvn/wrapper/maven-wrapper.properties without a local Maven install.
 # The distribution comes from the internal registry ($MAVEN_REGISTRY_URL, optional MAVEN_REGISTRY_USER and
-# MAVEN_REGISTRY_PASSWORD) and is cached under ~/.m2/wrapper/clanarena/. Needs a JDK 21 on PATH or JAVA_HOME.
+# MAVEN_REGISTRY_PASSWORD) and is cached under ~/.m2/wrapper/eclanarena/. Needs a JDK 21 on PATH or JAVA_HOME.
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -18,7 +18,7 @@ if [ -z "$version" ]; then
   exit 1
 fi
 
-home_dir="${HOME}/.m2/wrapper/clanarena/apache-maven-$version"
+home_dir="${HOME}/.m2/wrapper/eclanarena/apache-maven-$version"
 if [ ! -x "$home_dir/bin/mvn" ]; then
   if [ -z "${MAVEN_REGISTRY_URL:-}" ]; then
     echo "mvnw: set MAVEN_REGISTRY_URL to the internal Maven registry to download Maven $version" >&2

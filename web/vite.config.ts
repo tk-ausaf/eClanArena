@@ -10,7 +10,7 @@ export default defineConfig({
       '/media': {
         target: 'http://localhost:9000',
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/media/, '/clanarena-media'),
+        rewrite: (path) => path.replace(/^\/media/, '/eclanarena-media'),
       },
     },
   },

@@ -1,4 +1,4 @@
-# ClanArena stack for local runs: nginx (static app + proxy), Spring Boot API, MongoDB replica set, MinIO.
+# eClanArena stack for local runs: nginx (static app + proxy), Spring Boot API, MongoDB replica set, MinIO.
 # Production on Railway uses the same Dockerfiles with MongoDB Atlas and Cloudflare R2 instead (see README).
 # First run: scripts\init-secrets.ps1 (Windows) or ./scripts/init-secrets.sh, then docker compose up --build.
 services:
@@ -7,7 +7,7 @@ services:
       context: ./web
       args:
         NPM_REGISTRY_URL: ${NPM_REGISTRY_URL:-https://registry.npmjs.org/}
-        VITE_BRAND_NAME: ${BRAND_NAME:-ClanArena}
+        VITE_BRAND_NAME: ${BRAND_NAME:-eClanArena}
         VITE_SITE_HOST: ${SITE_HOST:-}
     ports: ["${HTTP_PORT:-80}:80"]
     environment:
@@ -29,9 +29,13 @@ services:
         MAVEN_REGISTRY_URL: ${MAVEN_REGISTRY_URL:-https://repo.maven.apache.org/maven2}
     environment:
       SPRING_PROFILES_ACTIVE: prod
+<<<<<<< Updated upstream
       MONGO_URI: ${MONGO_URI:-mongodb://mongo:27017/clanarena?replicaSet=rs0}
+=======
+      MONGO_URI: mongodb://mongo:27017/eclanarena?replicaSet=rs0
+>>>>>>> Stashed changes
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
-      BRAND_NAME: ${BRAND_NAME:-ClanArena}
+      BRAND_NAME: ${BRAND_NAME:-eClanArena}
       COOKIES_SECURE: ${COOKIES_SECURE:-false}
       SUPER_ADMIN_USERNAME: ${SUPER_ADMIN_USERNAME:-admin}
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
@@ -40,12 +44,18 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       MAIL_FROM: ${MAIL_FROM:-no-reply@localhost}
+<<<<<<< Updated upstream
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clanarena}
       MINIO_BUCKET: ${MINIO_BUCKET:-clanarena-media}
       STORAGE_REGION: ${STORAGE_REGION:-}
+=======
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-eclanarena}
+      MINIO_BUCKET: eclanarena-media
+>>>>>>> Stashed changes
       # Browsers fetch logos and avatars directly from MinIO's published port (see the minio service).
-      STORAGE_PUBLIC_PREFIX: ${STORAGE_PUBLIC_PREFIX:-http://localhost:9000/clanarena-media}
+      STORAGE_PUBLIC_PREFIX: ${STORAGE_PUBLIC_PREFIX:-http://localhost:9000/eclanarena-media}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     # Files under /run/secrets become properties: jwt_secret, jwt_previous_secrets, google_client_secret,
@@ -82,7 +92,7 @@ services:
     # Bitnami's legacy image is used for local development; set MINIO_IMAGE to a maintained compatible image in production.
     image: ${MINIO_IMAGE:-bitnamilegacy/minio:2025.7.23-debian-12-r5}
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clanarena}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-eclanarena}
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_password
     secrets: [minio_password]
     volumes: ["minio-data:/bitnami/minio/data"]

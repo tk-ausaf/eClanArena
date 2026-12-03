@@ -1,6 +1,6 @@
 # Windows counterpart of ./mvnw: runs the Maven version pinned in .mvn/wrapper/maven-wrapper.properties.
 # The distribution comes from the internal registry ($env:MAVEN_REGISTRY_URL, optional MAVEN_REGISTRY_USER and
-# MAVEN_REGISTRY_PASSWORD) and is cached under ~\.m2\wrapper\clanarena\. Needs a JDK 21 on PATH or JAVA_HOME.
+# MAVEN_REGISTRY_PASSWORD) and is cached under ~\.m2\wrapper\eclanarena\. Needs a JDK 21 on PATH or JAVA_HOME.
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -11,7 +11,7 @@ Get-Content (Join-Path $here '.mvn\wrapper\maven-wrapper.properties') | ForEach-
 $version = $props['mavenVersion']
 if (-not $version) { throw 'mvnw: mavenVersion is missing from .mvn\wrapper\maven-wrapper.properties' }
 
-$homeDir = Join-Path $HOME ".m2\wrapper\clanarena\apache-maven-$version"
+$homeDir = Join-Path $HOME ".m2\wrapper\eclanarena\apache-maven-$version"
 $mvn = Join-Path $homeDir 'bin\mvn.cmd'
 if (-not (Test-Path $mvn)) {
     if (-not $env:MAVEN_REGISTRY_URL) { throw "mvnw: set MAVEN_REGISTRY_URL to the internal Maven registry to download Maven $version" }

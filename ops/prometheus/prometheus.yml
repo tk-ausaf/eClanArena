@@ -13,7 +13,7 @@ rule_files:
 #         - targets: ["alertmanager:9093"]
 
 scrape_configs:
-  - job_name: clanarena-api
+  - job_name: eclanarena-api
     metrics_path: /actuator/prometheus
     static_configs:
       - targets: ["api:8080"]

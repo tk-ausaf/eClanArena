@@ -1,5 +1,5 @@
 /** Working brand name; swap via VITE_BRAND_NAME at build time. */
-export const BRAND_NAME: string = import.meta.env.VITE_BRAND_NAME ?? 'ClanArena';
+export const BRAND_NAME: string = import.meta.env.VITE_BRAND_NAME ?? 'eClanArena';
 
 /** Public host shown in clan URLs (e.g. "example.com"); defaults to the current host. */
 export function siteHost(): string {

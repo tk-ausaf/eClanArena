@@ -3,7 +3,7 @@
 # (see .npmrc). Pass it with: docker build --build-arg NPM_REGISTRY_URL=<internal npm registry URL> ./web
 FROM node:20.18.1-alpine AS build
 ARG NPM_REGISTRY_URL
-ARG VITE_BRAND_NAME=ClanArena
+ARG VITE_BRAND_NAME=eClanArena
 ARG VITE_SITE_HOST=
 ENV NPM_REGISTRY_URL=${NPM_REGISTRY_URL} \
     VITE_BRAND_NAME=${VITE_BRAND_NAME} \

@@ -46,7 +46,7 @@ jobs:
             --build-arg MAVEN_REGISTRY_URL="$MAVEN_REGISTRY_URL" \
             --secret id=maven_user,src="$RUNNER_TEMP/maven_user" \
             --secret id=maven_password,src="$RUNNER_TEMP/maven_password" \
-            -t clanarena-api:ci ./api
+            -t eclanarena-api:ci ./api
           rm -f "$RUNNER_TEMP/maven_user" "$RUNNER_TEMP/maven_password"
 
       - name: Build web image (type-checks and bundles with npm ci)
@@ -58,7 +58,7 @@ jobs:
           DOCKER_BUILDKIT=1 docker build \
             --build-arg NPM_REGISTRY_URL="$NPM_REGISTRY_URL" \
             --secret id=npmrc,src="$RUNNER_TEMP/npmrc" \
-            -t clanarena-web:ci ./web
+            -t eclanarena-web:ci ./web
           rm -f "$RUNNER_TEMP/npmrc"
 
       - name: Compose file is valid

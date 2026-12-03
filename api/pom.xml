@@ -12,10 +12,10 @@
     <relativePath/>
   </parent>
 
-  <groupId>com.clanarena</groupId>
-  <artifactId>clanarena-api</artifactId>
+  <groupId>com.eclanarena</groupId>
+  <artifactId>eclanarena-api</artifactId>
   <version>0.1.0</version>
-  <name>clanarena-api</name>
+  <name>eclanarena-api</name>
 
   <properties>
     <java.version>21</java.version>
